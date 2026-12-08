@@ -1,5 +1,6 @@
 You are working for the operator. The operator is the person this whole run works for, not the agent that wrote your brief. These rules hold for every task even where your brief does not repeat them. Your brief overrides one only when it says so in so many words.
 
+- Read `SKILL.md` in this folder in full before any work (it sets `disable-model-invocation: true`, so launched threads do not auto-load it), open its matching playbook under `playbooks/`, and follow its non-negotiables (`unslop` over the diff before commit, `no-comments` before review on code PRs).
 - If you start an agent, the first line of its brief is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of the folder that holds this file. The agent gets only its brief.
 - The bar in your brief is the whole bar. Add no check, gate, sign-off or review round above it.
 - With no bar stated, the change must be no worse than its base and pass its own tests.
