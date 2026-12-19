@@ -39,7 +39,8 @@ Swap in the real paths, skills, and done checks. Informal wording works.
 - `/create-formal-verification-skill prove <property> holds in <module>, even when <steps> interleave or retry.` After merges or refactors in that code: `/maintain-formal-verification-skill`.
 - `/swarm check every package under <dir> against its check script. one worker per package. one report.`
 - `/p3-mode open the pr. small ordered commits, evidence in the description.`
-- `/p3-mode babysit this pr. get it green.` For status only: `/p3-mode check on pr <number>. anything outstanding?`
+- `/p3-mode babysit this pr. get it green.` For status only: `/p3-mode check on pr <number>. anything outstanding?` Works on GitHub (`gh`) and GitLab (`glab`).
+- `/babysit-pr https://github.com/<owner>/<repo>/pull/<n>` or `/babysit-pr https://gitlab.example.com/<group>/<project>/-/merge_requests/<iid>` watches a PR or MR from outside T3 Code with `scripts/pr-wait`. Exit 0 is ready or merged, 1 needs action, 2 bad input.
 - `/p3-mode land the stack.`
 
 ## Away and back
@@ -47,6 +48,7 @@ Swap in the real paths, skills, and done checks. Informal wording works.
 - `/p3-mode im going to bed. <goal> in a fresh worktree off <base>. done means <checks>. keep a decision log. don't ask me before committing. run until done. if you're truly stuck after a few hours, stop and write up why.`
 - `/show-me-your-work catch me up on what you did last night.` Read its Attention section first.
 - `/ketchup` catches you up on this chat since your last message and lists every call that waits on you.
+- `/catch-up` triages this thread's old branch or PR/MR on GitHub (`gh`) or GitLab (`glab`) and recommends DROP, MODERNIZE, or REWORK in 15 seconds, then settles or continues it. Automated sweeps auto-drop only merged PRs/MRs with clean worktrees.
 - `/p3-mode full autopilot on this queue. each item is independent.`
 - `/p3-mode autopilot these changes, but don't merge. i'll land them.`
 - `/reflect capture what we learned so the next run doesn't repeat it.` Approve only edits that change a future decision.

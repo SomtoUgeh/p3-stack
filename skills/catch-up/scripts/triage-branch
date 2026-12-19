@@ -1,0 +1,846 @@
+#!/usr/bin/env python3
+"""triage-branch: read-only branch triage for GitHub pull requests and GitLab merge requests.
+
+Usage:
+  triage-branch [--repo-dir PATH] [--base REF] [--forge auto|github|gitlab]
+                [--host HOST] [--fetch] [--text]
+
+Prints one JSON object on stdout by default, or plain text with --text.
+The script is read-only: it never edits files, refs, or the index. --fetch is
+the only network or git-write action, and it only updates remote-tracking refs.
+
+Forge, host, and repo come from `git remote get-url origin` (SSH `git@host:path`,
+`ssh://`, `https://`, `http://`), with `GITLAB_HOST` used for self-hosted GitLab
+and full nested subgroup paths. GitHub repos are `owner/name`; GitLab repos keep
+the full `group/subgroup/project` path.
+
+Beyond the listed report fields, `review_lookup` says how the forge query went:
+`ok`, `no_review_request`, `cli_missing`, `auth_unavailable`, `no_remote`,
+`no_branch`, or `error`. `review_request` is null unless the lookup is `ok`.
+
+`suggested_disposition` precedence:
+  DROP_MERGED        review request is merged
+  DROP_CLOSED        review request is closed without merge
+  DIRTY_OR_UNPUSHED  tracked/untracked edits or unpushed commits
+  CONCEPTUAL_DRIFT   base moved and deleted or renamed a file this branch touches
+  MODERNIZE          behind base, conflicted, or the PR/MR is BEHIND / needs rebase
+  CLEAN_CONTINUE     clean, pushed, up to date
+
+`touched_migrations` lists changed files under a migrations directory.
+`touched_covered_txt` lists `*covered.txt` verification records that name at
+least one file the branch touched, so those records need a fresh passing run.
+`open_processes` is a read-only /proc scan for other processes whose cwd or
+command line references the worktree (ancestors and this script excluded).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+Json = dict[str, Any]
+
+AUTH_RE = re.compile(
+    r"not (?:logged in|authenticated)|authentication|unauthori[sz]ed|HTTP 401|HTTP 403|"
+    r"\b401\b|\b403\b|auth login|gh auth|glab auth|invalid token|token (?:is )?(?:invalid|expired)",
+    re.IGNORECASE,
+)
+MIGRATION_RE = re.compile(r"(^|/)(migrations?|db/migrate|alembic/versions)(/|$)", re.IGNORECASE)
+PR_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){"
+    "repository(owner:$owner,name:$name){pullRequest(number:$number){"
+    "reviewThreads(first=100){nodes{isResolved} pageInfo{hasNextPage}}}}}"
+)
+
+
+def git(repo_dir: str, args: list[str], timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    try:
+        return subprocess.run(
+            ["git", "-C", repo_dir, *args],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=env,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return subprocess.CompletedProcess(["git", *args], 1, "", str(error))
+
+
+def git_ok(repo_dir: str, args: list[str], timeout: int = 60) -> str:
+    proc = git(repo_dir, args, timeout)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def normalize_host(value: str | None) -> str:
+    """Lowercase host without scheme or userinfo, keeping an explicit port."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        raw = urllib.parse.urlparse(raw).netloc
+    raw = raw.rsplit("@", 1)[-1].rstrip("/")
+    return raw.lower()
+
+
+def host_key(value: str | None) -> str:
+    """Host without port, for comparing a remote with GITLAB_HOST."""
+    host = normalize_host(value)
+    if host.startswith("["):
+        return host.split("]", 1)[0] + "]"
+    return host.split(":", 1)[0]
+
+
+def parse_remote_url(url: str) -> tuple[str, str] | None:
+    """Return (host, path) from an SSH, scp-like, git, or HTTP(S) remote URL."""
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    if "://" in raw:
+        parsed = urllib.parse.urlparse(raw)
+        if not parsed.netloc:
+            return None
+        host = normalize_host(parsed.netloc)
+        path = parsed.path
+    else:
+        match = re.match(r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$", raw)
+        if not match:
+            return None
+        host = normalize_host(match.group(1))
+        path = match.group(2)
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    if not host or not path:
+        return None
+    return host, path
+
+
+def detect_forge(host: str, requested: str, env: dict[str, str]) -> str:
+    if requested in ("github", "gitlab"):
+        return requested
+    key = host_key(host)
+    if key in ("github.com", "www.github.com"):
+        return "github"
+    gitlab_host = env.get("GITLAB_HOST", "")
+    if gitlab_host and key and key == host_key(gitlab_host):
+        return "gitlab"
+    if "gitlab" in key:
+        return "gitlab"
+    return "github"
+
+
+def repo_from_path(path: str, forge: str) -> str:
+    parts = [part for part in path.strip("/").split("/") if part]
+    if not parts:
+        return ""
+    if forge == "github":
+        return "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
+    return "/".join(parts)
+
+
+def cli_env(forge: str, host: str) -> dict[str, str]:
+    env = os.environ.copy()
+    if forge == "gitlab" and host:
+        env["GITLAB_HOST"] = host
+    if forge == "github" and host and host_key(host) not in ("github.com", "www.github.com"):
+        env["GH_HOST"] = host
+    return env
+
+
+def run_cli(argv: list[str], env: dict[str, str], timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, errors="replace", env=env, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return subprocess.CompletedProcess(argv, 1, "", str(error))
+
+
+def classify_cli_error(proc: subprocess.CompletedProcess[str]) -> tuple[str, str]:
+    message = (proc.stderr or proc.stdout or f"exited {proc.returncode}").strip()
+    lines = [line for line in message.splitlines() if line.strip()]
+    short = lines[-1].strip() if lines else f"exited {proc.returncode}"
+    if AUTH_RE.search(message):
+        return "auth_unavailable", short
+    return "error", short
+
+
+# ---------------------------------------------------------------------------
+# Review request lookups
+
+
+def summarize_checks(rows: dict[str, tuple[str, str]]) -> Json:
+    """rows: name -> (bucket, link). Buckets are pass, fail, pending."""
+    passing = sum(1 for bucket, _ in rows.values() if bucket == "pass")
+    failing = sum(1 for bucket, _ in rows.values() if bucket == "fail")
+    pending = sum(1 for bucket, _ in rows.values() if bucket == "pending")
+    failed = sorted(name for name, (bucket, _) in rows.items() if bucket == "fail")
+    if failing:
+        state = "failing"
+    elif pending:
+        state = "pending"
+    elif rows:
+        state = "passing"
+    else:
+        state = "none"
+    return {
+        "state": state,
+        "total": len(rows),
+        "passing": passing,
+        "failing": failing,
+        "pending": pending,
+        "failed": failed,
+    }
+
+
+GH_WORST = {"fail": 3, "pending": 2, "pass": 1}
+GH_FAIL = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}
+GH_PASS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+
+
+def summarize_github_rollup(rollup: list[Json] | None) -> Json:
+    rows: dict[str, tuple[str, str]] = {}
+    for entry in rollup or []:
+        kind = entry.get("__typename")
+        if kind == "StatusContext":
+            name = str(entry.get("context") or entry.get("name") or "status")
+            state = str(entry.get("state") or "").upper()
+            if state in ("SUCCESS",):
+                bucket = "pass"
+            elif state in ("FAILURE", "ERROR"):
+                bucket = "fail"
+            else:
+                bucket = "pending"
+            link = str(entry.get("targetUrl") or entry.get("url") or "")
+        else:
+            name = str(entry.get("name") or "check")
+            status = str(entry.get("status") or "").upper()
+            conclusion = str(entry.get("conclusion") or "").upper()
+            if status and status != "COMPLETED":
+                bucket = "pending"
+            elif conclusion in GH_FAIL:
+                bucket = "fail"
+            elif conclusion in GH_PASS:
+                bucket = "pass"
+            else:
+                bucket = "pending"
+            link = str(entry.get("detailsUrl") or entry.get("details_url") or entry.get("targetUrl") or "")
+        current = rows.get(name)
+        if current is None or GH_WORST[bucket] > GH_WORST[current[0]]:
+            rows[name] = (bucket, link)
+    return summarize_checks(rows)
+
+
+def github_unresolved_threads(gh: str, env: dict[str, str], repo: str, number: int) -> int | None:
+    if "/" not in repo:
+        return None
+    owner, name = repo.split("/", 1)
+    proc = run_cli(
+        [
+            gh, "api", "graphql",
+            "-f", f"query={PR_QUERY}",
+            "-f", f"owner={owner}",
+            "-f", f"name={name}",
+            "-F", f"number={number}",
+        ],
+        env,
+    )
+    if proc.returncode != 0:
+        return None
+    try:
+        nodes = json.loads(proc.stdout)["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+        return sum(1 for node in nodes if not node.get("isResolved"))
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def github_lookup(repo: str, host: str, branch: str, head_sha: str) -> tuple[str, Json | None]:
+    gh = shutil.which("gh")
+    if not gh:
+        return "cli_missing", None
+    env = cli_env("github", host)
+    proc = run_cli(
+        [
+            gh, "pr", "list", "--repo", repo, "--head", branch, "--state", "all", "--limit", "20",
+            "--json", "number,url,state,isDraft,mergeable,mergeStateStatus,headRefOid,statusCheckRollup,title",
+        ],
+        env,
+    )
+    if proc.returncode != 0:
+        status, _ = classify_cli_error(proc)
+        return status, None
+    try:
+        items = json.loads(proc.stdout or "[]")
+    except ValueError:
+        return "error", None
+    if not isinstance(items, list):
+        return "error", None
+    if not items:
+        fallback = run_cli([gh, "api", f"repos/{repo}/commits/{head_sha}/pulls"], env)
+        if fallback.returncode == 0:
+            try:
+                data = json.loads(fallback.stdout or "[]")
+                if isinstance(data, list):
+                    items = data
+            except ValueError:
+                items = []
+        elif AUTH_RE.search((fallback.stderr or "") + (fallback.stdout or "")):
+            return "auth_unavailable", None
+    if not items:
+        return "no_review_request", None
+    open_items = [item for item in items if str(item.get("state") or "").lower() == "open"]
+    item = open_items[0] if open_items else items[0]
+
+    raw_state = str(item.get("state") or "").lower()
+    if item.get("merged_at") or raw_state == "merged":
+        state = "merged"
+    elif raw_state == "closed":
+        state = "closed"
+    else:
+        state = "open"
+    mergeable = item.get("mergeable")
+    merge_state = item.get("mergeStateStatus") or item.get("mergeable_state")
+    merge_state_raw = str(merge_state or "").upper()
+    mergeable_raw = str(mergeable or "").upper()
+    if mergeable_raw == "CONFLICTING" or merge_state_raw == "DIRTY":
+        conflicts: bool | None = True
+    elif mergeable_raw in ("MERGEABLE", "UNKNOWN") or merge_state_raw == "UNKNOWN":
+        conflicts = None if mergeable_raw == "UNKNOWN" or merge_state_raw == "UNKNOWN" else False
+    else:
+        conflicts = None
+    number = item.get("number")
+    head = item.get("headRefOid") or ((item.get("head") or {}).get("sha"))
+    checks = summarize_github_rollup(item.get("statusCheckRollup"))
+    unresolved = github_unresolved_threads(gh, env, repo, int(number)) if number is not None else None
+    review = {
+        "number": number,
+        "url": item.get("url") or item.get("html_url") or "",
+        "state": state,
+        "draft": bool(item.get("isDraft") or item.get("draft")),
+        "conflicts": conflicts,
+        "merge_status": merge_state or mergeable or None,
+        "head_sha": head,
+        "checks": checks,
+        "unresolved_threads": unresolved,
+        "title": item.get("title") or "",
+    }
+    return "ok", review
+
+
+GL_PASS = {"success", "skipped", "manual"}
+GL_FAIL = {"failed", "canceled", "cancelled", "failure"}
+
+
+def gitlab_bucket(status: str | None) -> str:
+    value = str(status or "").lower()
+    if value in GL_FAIL:
+        return "fail"
+    if value in GL_PASS:
+        return "pass"
+    return "pending"
+
+
+def glab_api(glab: str, env: dict[str, str], endpoint: str) -> subprocess.CompletedProcess[str]:
+    return run_cli([glab, "api", endpoint], env)
+
+
+def gitlab_json(glab: str, env: dict[str, str], endpoint: str) -> tuple[int, Any, subprocess.CompletedProcess[str]]:
+    proc = glab_api(glab, env, endpoint)
+    if proc.returncode != 0:
+        return proc.returncode, None, proc
+    try:
+        return 0, json.loads(proc.stdout or "null"), proc
+    except ValueError:
+        return -1, None, proc
+
+
+def gitlab_unresolved_threads(glab: str, env: dict[str, str], project: str, iid: int) -> int | None:
+    count = 0
+    for page in range(1, 11):
+        proc = glab_api(
+            glab, env,
+            f"projects/{project}/merge_requests/{iid}/discussions?per_page=100&page={page}",
+        )
+        if proc.returncode != 0:
+            return None
+        try:
+            discussions = json.loads(proc.stdout or "[]")
+        except ValueError:
+            return None
+        if not isinstance(discussions, list):
+            return None
+        for discussion in discussions:
+            notes = discussion.get("notes") or []
+            if any(note.get("resolvable") and not note.get("resolved") and not note.get("system") for note in notes):
+                count += 1
+        if len(discussions) < 100:
+            break
+    return count
+
+
+def gitlab_checks(glab: str, env: dict[str, str], project: str, iid: int, mr: Json) -> Json:
+    pipeline = mr.get("head_pipeline") if isinstance(mr.get("head_pipeline"), dict) else None
+    if not pipeline or not pipeline.get("id"):
+        code, data, _ = gitlab_json(
+            glab, env, f"projects/{project}/merge_requests/{iid}/pipelines?per_page=1&order_by=id&sort=desc"
+        )
+        if code == 0 and isinstance(data, list) and data:
+            pipeline = data[0] if isinstance(data[0], dict) else None
+    rows: dict[str, tuple[str, str]] = {}
+    pipeline_status = None
+    pipeline_url = ""
+    if pipeline and pipeline.get("id"):
+        pipeline_status = pipeline.get("status")
+        pipeline_url = str(pipeline.get("web_url") or "")
+        code, jobs, _ = gitlab_json(glab, env, f"projects/{project}/pipelines/{pipeline['id']}/jobs?per_page=100")
+        if code == 0 and isinstance(jobs, list):
+            for job in jobs:
+                name = str(job.get("name") or "job")
+                bucket = gitlab_bucket(job.get("status"))
+                link = str(job.get("web_url") or "")
+                current = rows.get(name)
+                if current is None or GH_WORST[bucket] > GH_WORST[current[0]]:
+                    rows[name] = (bucket, link)
+        if "pipeline" not in rows:
+            rows["pipeline"] = (gitlab_bucket(pipeline_status), pipeline_url)
+    summary = summarize_checks(rows)
+    summary["pipeline_status"] = pipeline_status
+    summary["pipeline_url"] = pipeline_url or None
+    return summary
+
+
+def gitlab_lookup(repo: str, host: str, branch: str, head_sha: str) -> tuple[str, Json | None]:
+    glab = shutil.which("glab")
+    if not glab:
+        return "cli_missing", None
+    env = cli_env("gitlab", host)
+    project = urllib.parse.quote(repo, safe="")
+    source = urllib.parse.quote(branch, safe="")
+    code, data, proc = gitlab_json(
+        glab, env,
+        f"projects/{project}/merge_requests?state=all&source_branch={source}&per_page=100&order_by=updated_at&sort=desc",
+    )
+    if code != 0:
+        status, _ = classify_cli_error(proc)
+        return status, None
+    items = data if isinstance(data, list) else []
+    if not items:
+        code, data, proc = gitlab_json(glab, env, f"projects/{project}/repository/commits/{head_sha}/merge_requests")
+        if code != 0:
+            status, _ = classify_cli_error(proc)
+            if status == "auth_unavailable":
+                return status, None
+            return "no_review_request", None
+        items = data if isinstance(data, list) else []
+    if not items:
+        return "no_review_request", None
+    opened = [item for item in items if str(item.get("state") or "").lower() in ("opened", "locked")]
+    item = opened[0] if opened else items[0]
+    iid = int(item.get("iid"))
+    detail_code, detail, detail_proc = gitlab_json(glab, env, f"projects/{project}/merge_requests/{iid}")
+    if detail_code != 0:
+        status, _ = classify_cli_error(detail_proc)
+        if status == "auth_unavailable":
+            return status, None
+    elif isinstance(detail, dict):
+        item = {**item, **detail}
+    raw_state = str(item.get("state") or "").lower()
+    state = {"opened": "open", "locked": "open", "merged": "merged", "closed": "closed"}.get(raw_state, raw_state or "open")
+    detailed = item.get("detailed_merge_status")
+    raw_merge = item.get("merge_status")
+    has_conflicts = item.get("has_conflicts")
+    if isinstance(has_conflicts, bool):
+        conflicts: bool | None = has_conflicts
+    elif detailed == "conflict" or raw_merge == "cannot_be_merged":
+        conflicts = True
+    elif detailed or raw_merge == "can_be_merged":
+        conflicts = False
+    else:
+        conflicts = None
+    checks = gitlab_checks(glab, env, project, iid, item)
+    review = {
+        "number": iid,
+        "iid": iid,
+        "url": item.get("web_url") or "",
+        "state": state,
+        "draft": bool(item.get("draft") or item.get("work_in_progress")),
+        "conflicts": conflicts,
+        "merge_status": detailed or raw_merge or None,
+        "head_sha": item.get("sha"),
+        "checks": checks,
+        "unresolved_threads": gitlab_unresolved_threads(glab, env, project, iid),
+        "title": item.get("title") or "",
+        "target_branch": item.get("target_branch"),
+    }
+    return "ok", review
+
+
+# ---------------------------------------------------------------------------
+# Repository triage
+
+
+def resolve_base(repo_dir: str, explicit: str | None) -> str | None:
+    if explicit:
+        return explicit
+    symbolic = git_ok(repo_dir, ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
+    candidates = [symbolic] if symbolic else []
+    candidates += ["origin/main", "origin/master", "main", "master"]
+    for candidate in candidates:
+        if candidate and git(repo_dir, ["rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}"]).returncode == 0:
+            return candidate
+    return None
+
+
+def parse_status_counts(repo_dir: str) -> tuple[int, int]:
+    proc = git(repo_dir, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+    if proc.returncode != 0:
+        return 0, 0
+    entries = proc.stdout.split("\0")
+    tracked = untracked = 0
+    index = 0
+    while index < len(entries):
+        entry = entries[index]
+        index += 1
+        if not entry:
+            continue
+        code = entry[:2]
+        if code == "??":
+            untracked += 1
+        else:
+            tracked += 1
+            if code[0] in "RC" or code[1] in "RC":
+                index += 1
+    return tracked, untracked
+
+
+def count_unpushed(repo_dir: str, commits_ahead: int | None) -> int:
+    upstream = git_ok(repo_dir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+    if upstream:
+        value = git_ok(repo_dir, ["rev-list", "--count", f"{upstream}..HEAD"])
+        return int(value) if value.isdigit() else 0
+    remotes = git_ok(repo_dir, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"])
+    if remotes:
+        value = git_ok(repo_dir, ["rev-list", "--count", "HEAD", "--not", "--remotes"])
+        return int(value) if value.isdigit() else 0
+    return commits_ahead or 0
+
+
+def list_worktrees(repo_dir: str) -> list[Json]:
+    proc = git(repo_dir, ["worktree", "list", "--porcelain"])
+    if proc.returncode != 0:
+        return []
+    result: list[Json] = []
+    current: Json = {}
+    for line in proc.stdout.splitlines():
+        if not line.strip():
+            if current:
+                result.append(current)
+                current = {}
+            continue
+        key, _, value = line.partition(" ")
+        if key == "worktree":
+            current["path"] = value
+        elif key == "HEAD":
+            current["head"] = value
+        elif key == "branch":
+            current["branch"] = value.removeprefix("refs/heads/")
+        elif key == "detached":
+            current["branch"] = None
+    if current:
+        result.append(current)
+    return result
+
+
+def _ancestors(pid: int) -> set[int]:
+    seen: set[int] = set()
+    current = pid
+    while current > 1 and current not in seen:
+        seen.add(current)
+        try:
+            stat = Path(f"/proc/{current}/stat").read_text()
+            rest = stat.rsplit(")", 1)[1].split()
+            current = int(rest[1])
+        except (OSError, IndexError, ValueError):
+            break
+    return seen
+
+
+def open_processes(worktree: str) -> list[Json]:
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return []
+    skip = _ancestors(os.getpid())
+    root = os.path.realpath(worktree).rstrip(os.sep)
+    found: list[Json] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid in skip:
+            continue
+        try:
+            cwd = os.path.realpath(os.readlink(entry / "cwd"))
+        except OSError:
+            cwd = ""
+        try:
+            raw_cmd = (entry / "cmdline").read_bytes()
+            argv = [part.decode("utf-8", "replace") for part in raw_cmd.split(b"\0") if part]
+        except OSError:
+            continue
+        if not argv:
+            continue
+        cmd = " ".join(argv)
+        cwd_inside = bool(cwd) and (cwd == root or cwd.startswith(root + os.sep))
+        cmd_names = root in cmd and "triage-branch" not in cmd
+        if not (cwd_inside or cmd_names):
+            continue
+        try:
+            name = (entry / "comm").read_text().strip()
+        except OSError:
+            name = os.path.basename(argv[0])
+        found.append({"pid": pid, "name": name, "cmd": cmd[:200]})
+    return sorted(found, key=lambda item: item["pid"])
+
+
+def split_z(output: str) -> list[str]:
+    return [item for item in output.split("\0") if item]
+
+
+def files_changed(repo_dir: str, left: str, right: str, extra: list[str] | None = None) -> list[str]:
+    proc = git(repo_dir, ["diff", "--no-renames", "--name-only", "-z", *(extra or []), left, right])
+    if proc.returncode != 0:
+        return []
+    return split_z(proc.stdout)
+
+
+def covered_records(worktree: str, touched_files: list[str]) -> list[str]:
+    if not touched_files:
+        return []
+    touched = set(touched_files)
+    proc = git(worktree, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*covered.txt"])
+    if proc.returncode != 0:
+        return []
+    records: list[str] = []
+    for record in sorted(set(split_z(proc.stdout))):
+        if not (record.endswith("covered.txt")):
+            continue
+        try:
+            text = (Path(worktree) / record).read_text(errors="replace")
+        except OSError:
+            continue
+        covered = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            parts = re.split(r"\s{2,}", stripped)
+            if len(parts) >= 2:
+                path = parts[1].strip()
+            else:
+                tokens = stripped.split()
+                path = tokens[1] if len(tokens) >= 2 else tokens[0]
+            if not path:
+                continue
+            if path.endswith("/"):
+                prefix = path.rstrip("/")
+                if any(item == prefix or item.startswith(prefix + "/") for item in touched):
+                    covered = True
+                    break
+            elif path in touched:
+                covered = True
+                break
+        if covered:
+            records.append(record)
+    return records
+
+
+def is_migration(path: str) -> bool:
+    return bool(MIGRATION_RE.search(path))
+
+
+def suggest_disposition(report: Json, review: Json | None, drift: bool) -> str:
+    if review:
+        if review.get("state") == "merged":
+            return "DROP_MERGED"
+        if review.get("state") == "closed":
+            return "DROP_CLOSED"
+    if report["dirty_tracked"] or report["dirty_untracked"] or report["unpushed_commits"]:
+        return "DIRTY_OR_UNPUSHED"
+    if drift:
+        return "CONCEPTUAL_DRIFT"
+    if (report["commits_behind"] or 0) > 0:
+        return "MODERNIZE"
+    if review:
+        if review.get("conflicts") is True:
+            return "MODERNIZE"
+        merge_status = str(review.get("merge_status") or "").upper()
+        if merge_status in ("BEHIND", "DIRTY", "NEED_REBASE", "CONFLICT", "CANNOT_BE_MERGED"):
+            return "MODERNIZE"
+    return "CLEAN_CONTINUE"
+
+
+def gather(args: argparse.Namespace) -> Json:
+    repo_dir = os.path.abspath(args.repo_dir or os.getcwd())
+    top = git_ok(repo_dir, ["rev-parse", "--show-toplevel"])
+    if not top:
+        raise SystemExitWithMessage("triage-branch: not inside a git worktree: " + repo_dir)
+    worktree = top
+
+    if args.fetch:
+        fetched = git(worktree, ["fetch", "--quiet", "origin"], timeout=180)
+        if fetched.returncode != 0:
+            message = (fetched.stderr or fetched.stdout or "").strip().splitlines()
+            print(
+                "triage-branch: git fetch failed: " + (message[-1] if message else f"exit {fetched.returncode}"),
+                file=sys.stderr,
+            )
+
+    remote = git_ok(worktree, ["remote", "get-url", "origin"]) or None
+    parsed = parse_remote_url(remote) if remote else None
+    remote_host, remote_path = parsed if parsed else ("", "")
+    host = normalize_host(args.host) if args.host else remote_host
+    forge = detect_forge(host, args.forge, os.environ) if host else (args.forge if args.forge != "auto" else "github")
+    repo = repo_from_path(remote_path, forge) if remote_path else None
+    repo = repo or None
+
+    branch = git_ok(worktree, ["symbolic-ref", "--short", "-q", "HEAD"])
+    if not branch:
+        branch = git_ok(worktree, ["rev-parse", "--abbrev-ref", "HEAD"]) or None
+    head_sha = git_ok(worktree, ["rev-parse", "HEAD"])
+    if not head_sha:
+        raise SystemExitWithMessage("triage-branch: no HEAD commit in " + worktree)
+
+    base_ref = resolve_base(worktree, args.base)
+    merge_base = git_ok(worktree, ["merge-base", base_ref, "HEAD"]) if base_ref else ""
+    merge_base = merge_base or None
+    commits_ahead = commits_behind = None
+    branch_files: list[str] = []
+    base_files: list[str] = []
+    base_deleted: list[str] = []
+    if merge_base and base_ref:
+        ahead = git_ok(worktree, ["rev-list", "--count", f"{merge_base}..HEAD"])
+        behind = git_ok(worktree, ["rev-list", "--count", f"{merge_base}..{base_ref}"])
+        commits_ahead = int(ahead) if ahead.isdigit() else None
+        commits_behind = int(behind) if behind.isdigit() else None
+        branch_files = files_changed(worktree, merge_base, "HEAD")
+        base_files = files_changed(worktree, merge_base, base_ref)
+        deleted_proc = git(
+            worktree, ["diff", "--no-renames", "--name-only", "-z", "--diff-filter=D", merge_base, base_ref]
+        )
+        base_deleted = split_z(deleted_proc.stdout) if deleted_proc.returncode == 0 else []
+
+    dirty_tracked, dirty_untracked = parse_status_counts(worktree)
+    unpushed = count_unpushed(worktree, commits_ahead)
+    overlap = sorted(set(branch_files) & set(base_files))
+    drift = bool(set(overlap) & set(base_deleted))
+    migrations = sorted(path for path in branch_files if is_migration(path))
+    covered = covered_records(worktree, branch_files)
+
+    review_lookup = "no_remote"
+    review: Json | None = None
+    if repo and branch and head_sha:
+        if forge == "gitlab":
+            review_lookup, review = gitlab_lookup(repo, host, branch, head_sha)
+        else:
+            review_lookup, review = github_lookup(repo, host, branch, head_sha)
+    elif repo and not branch:
+        review_lookup = "no_branch"
+
+    report: Json = {
+        "forge": forge,
+        "host": host or None,
+        "repo": repo,
+        "branch": branch,
+        "base_ref": base_ref,
+        "head_sha": head_sha,
+        "merge_base": merge_base,
+        "commits_ahead": commits_ahead,
+        "commits_behind": commits_behind,
+        "dirty_tracked": dirty_tracked,
+        "dirty_untracked": dirty_untracked,
+        "unpushed_commits": unpushed,
+        "worktree_path": worktree,
+        "worktrees": list_worktrees(worktree),
+        "open_processes": open_processes(worktree),
+        "review_lookup": review_lookup,
+        "review_request": review,
+        "overlap_files": overlap,
+        "touched_migrations": migrations,
+        "touched_covered_txt": covered,
+    }
+    report["suggested_disposition"] = suggest_disposition(report, review, drift)
+    return report
+
+
+class SystemExitWithMessage(Exception):
+    pass
+
+
+def render_text(report: Json) -> str:
+    lines: list[str] = []
+    for key, value in report.items():
+        if key == "review_request":
+            if value:
+                checks = value.get("checks") or {}
+                lines.append(
+                    "review_request: "
+                    f"{value.get('number')} {value.get('state')} draft={value.get('draft')} "
+                    f"conflicts={value.get('conflicts')} merge_status={value.get('merge_status')} "
+                    f"checks={checks.get('state')} ({checks.get('passing', 0)} pass, "
+                    f"{checks.get('failing', 0)} fail, {checks.get('pending', 0)} pending) "
+                    f"unresolved_threads={value.get('unresolved_threads')} {value.get('url')}"
+                )
+            else:
+                lines.append(f"review_request: none ({report.get('review_lookup')})")
+        elif key == "worktrees":
+            lines.append("worktrees: " + (", ".join(str(item.get("path")) for item in value) or "none"))
+        elif key == "open_processes":
+            summary = ", ".join(f"{item['pid']}:{item['name']}" for item in value)
+            lines.append("open_processes: " + (summary or "none"))
+        elif isinstance(value, list):
+            lines.append(f"{key}: " + (", ".join(str(item) for item in value) if value else "none"))
+        elif isinstance(value, dict):
+            lines.append(f"{key}: {json.dumps(value, sort_keys=True)}")
+        else:
+            lines.append(f"{key}: {value}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="triage-branch",
+        description="Read-only branch triage for GitHub PRs and GitLab MRs. JSON on stdout unless --text.",
+    )
+    parser.add_argument("--repo-dir", help="repository or worktree path (default: current directory)")
+    parser.add_argument("--base", help="base ref (default: origin/HEAD, origin/main, origin/master, main, master)")
+    parser.add_argument("--forge", choices=("auto", "github", "gitlab"), default="auto")
+    parser.add_argument("--host", help="forge hostname (default: from origin remote, or GITLAB_HOST)")
+    parser.add_argument("--fetch", action="store_true", help="git fetch origin before reading refs")
+    parser.add_argument("--text", action="store_true", help="print readable text instead of JSON")
+    args = parser.parse_args(argv)
+    try:
+        report = gather(args)
+    except SystemExitWithMessage as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    if args.text:
+        print(render_text(report))
+    else:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

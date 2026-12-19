@@ -22,7 +22,8 @@ The remaining triggers live only here:
 - Before commit → **unslop** over the diff. Before review → **no-comments**.
 - Shipping UI / device / CLI → prove it on the real surface with the `preview_*` tools or the `device_*` tools.
 - A number you measured → **benchmark-checklist**.
-- PR status → the **Babysit** playbook. Landing a green stack → the **Shipping** playbook.
+- PR status → the **Babysit** playbook, or `/babysit-pr` for a standalone watcher outside T3 Code; both cover GitHub (`gh`) and GitLab (`glab`, including self-hosted hosts via `GITLAB_HOST`). Landing a green stack → the **Shipping** playbook.
+- Stale branch, PR, or MR to drop or revive → `/catch-up` (`../catch-up/SKILL.md`).
 - Bot review comments → judge each on its merits.
 - Long or unattended work → **show-me-your-work**.
 

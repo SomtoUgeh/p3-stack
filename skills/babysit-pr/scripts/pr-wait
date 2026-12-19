@@ -1,0 +1,996 @@
+#!/usr/bin/env python3
+"""pr-wait: watch one GitHub pull request or GitLab merge request and print one line per real event.
+
+  pr-wait <pr|mr> [--repo owner/name|group/sub/project] [--forge auto|github|gitlab]
+                  [--host HOST] [--until green|ready|any-change] [--interval 20]
+
+Use this outside T3 Code; inside T3 Code use `watch_pull_request` instead.
+
+<pr> is a PR/MR number, a GitHub PR URL
+(https://<host>/<owner>/<repo>/pull/<n>), or a GitLab MR URL
+(https://<host>/<group>/<project>/-/merge_requests/<iid>, including nested
+subgroups). Without --repo, the repo comes from the URL or from the current
+checkout's origin remote. --forge auto detects GitHub vs GitLab from the URL,
+the host, and GITLAB_HOST; --host overrides the host (self-hosted GitLab uses
+GITLAB_HOST in every glab call). Stdout carries only events, one line each.
+Progress and errors that do not end the run go to stderr.
+
+--until
+  green       required checks passed on the current head (every CI check when
+              the base branch requires none)
+  ready      green, Greptile or Macroscope reviewed the current head, and no
+              review thread is unresolved (default)
+  any-change  stop after the first poll that prints an event
+
+Exit codes
+  0  the --until condition is met, or the PR/MR merged
+  1  the condition cannot be met without action: a required check failed, the
+     branch conflicts with its base, the PR/MR closed, `ready` is blocked by
+     unresolved threads or a BEHIND branch, or the forge stayed unreachable
+  2  bad arguments, unknown PR/MR, or another pr-wait already watches it
+
+Events
+  - a required check failed (name and link)
+  - all checks finished on the head (one summary line)
+  - a new comment, review, thread, or thread reply from someone other than the
+    PR/MR author or the CLI user
+  - Greptile, Macroscope, or CodeRabbit finished on the head, or a Greptile or
+    Macroscope summary changed after that
+  - the base branch moved and the new commits touch files in this PR/MR
+  - merge state became BEHIND or DIRTY
+  - the PR/MR merged or closed
+
+GitHub checks come from `gh pr checks`. GitLab checks come from the MR's head
+pipeline and its jobs, with an aggregate `pipeline` check carrying the pipeline
+status; unresolved threads come from MR discussions, conflicts from
+`has_conflicts` / `detailed_merge_status`, and base overlap from the MR changes
+and repository compare APIs. Required-check lookup applies to GitHub; on GitLab
+every CI check gates.
+
+CodeRabbit is advisory: pr-wait reports it but never waits for it. Comment
+edits are never events, and top-level comments from CI and deploy bots
+(github-actions, Vercel) are skipped, because checks already carry that news.
+
+State lives in ~/.local/state/pr-wait/. A lock makes a second watcher for the
+same PR/MR exit at once. A state file lets a restarted watcher report what
+arrived while no watcher ran. The first run records what already exists and
+reports only what comes after.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, NoReturn
+
+GATING_BOTS = ("greptile", "macroscope")
+ADVISORY_BOTS = ("coderabbit",)
+# CI and deploy bots report through checks. Their MR comments are status reports.
+STATUS_BOTS = ("github-actions", "vercel", "netlify", "railway", "cloudflare")
+STATE_DIR = Path.home() / ".local" / "state" / "pr-wait"
+# A state file older than this describes an old session. Start a fresh baseline
+# instead of replaying hours of comments as new events.
+STALE_STATE_SECONDS = 6 * 3600
+MAX_FAILED_POLLS = 10
+TRANSIENT = re.compile(
+    r"HTTP (5\d\d|429)|rate limit|timed? ?out|connection (reset|refused)|EOF|"
+    r"temporar|could not resolve host|TLS handshake|Something went wrong|"
+    r"500 Internal Server Error|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout",
+    re.IGNORECASE,
+)
+FAILED = ("fail", "cancel")
+# gh pr checks buckets, worst first. Duplicate names (push and pull_request runs
+# of one job) collapse to the worst bucket. GitLab jobs use the same buckets.
+RANK = {"fail": 4, "cancel": 3, "pending": 2, "pass": 1, "skipping": 0}
+
+GH_URL = re.compile(r"^https?://(?P<host>[^/\s]+)/(?P<repo>[^/\s]+/[^/\s]+)/pull/(?P<num>\d+)(?:[/?#]\S*)?$")
+GL_URL = re.compile(r"^https?://(?P<host>[^/\s]+)/(?P<repo>.+?)(?:/-)?/merge_requests/(?P<num>\d+)(?:[/?#]\S*)?$")
+BOT_USER = re.compile(r"(?:^|[_\-\[])bot(?:[_\-\]]|$)", re.IGNORECASE)
+
+QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      url state headRefOid baseRefName mergeStateStatus
+      author { login }
+      baseRef { target { oid } }
+      comments(last: 100) { nodes { id url body author { login __typename } } }
+      reviews(last: 100) {
+        nodes { id url state body commit { oid } author { login __typename } }
+      }
+      reviewThreads(last: 100) {
+        nodes {
+          isResolved path line
+          comments(first: 100) { nodes { id url body author { login __typename } } }
+        }
+      }
+    }
+  }
+}
+"""
+
+Json = dict[str, Any]
+
+
+class GhError(Exception):
+    def __init__(self, message: str, transient: bool) -> None:
+        super().__init__(message)
+        self.transient = transient
+
+
+def log(message: str) -> None:
+    print(f"pr-wait: {message}", file=sys.stderr, flush=True)
+
+
+def fail(message: str, code: int = 2) -> NoReturn:
+    # Fatal messages go to stdout so a monitor shows the agent why it stopped.
+    print(f"pr-wait: {message}", flush=True)
+    sys.exit(code)
+
+
+def run_cli(
+    program: str,
+    args: list[str],
+    allow: tuple[int, ...] = (0,),
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run gh or glab. Retries transient failures (HTTP 5xx or 429, network) with backoff."""
+    delay = 2
+    for attempt in range(5):
+        try:
+            proc = subprocess.run([program, *args], capture_output=True, text=True, env=env)
+        except OSError as error:
+            raise GhError(f"{program} is not available: {error}", False) from error
+        message_text = (proc.stderr or "") + (proc.stdout if proc.returncode != 0 else "")
+        transient = proc.returncode != 0 and bool(TRANSIENT.search(message_text))
+        if not transient and proc.returncode in allow:
+            return proc
+        lines = (proc.stderr or "").strip().splitlines()
+        if not lines and proc.stdout and proc.returncode != 0:
+            lines = proc.stdout.strip().splitlines()
+        message = lines[-1] if lines else f"{program} exited {proc.returncode}"
+        if not transient or attempt == 4:
+            raise GhError(message, transient)
+        log(f"{program} {' '.join(args[:2])}: {message}; retry in {delay}s")
+        time.sleep(delay)
+        delay *= 2
+    raise AssertionError("unreachable")
+
+
+def gh(args: list[str], allow: tuple[int, ...] = (0,), env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return run_cli("gh", args, allow, env)
+
+
+def glab(args: list[str], allow: tuple[int, ...] = (0,), env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return run_cli("glab", args, allow, env)
+
+
+def gh_lines(args: list[str], env: dict[str, str] | None = None) -> list[str]:
+    return [line for line in gh(args, env=env).stdout.splitlines() if line]
+
+
+def normalize_host(value: str | None) -> str:
+    """Lowercase host without scheme or userinfo, keeping an explicit port."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        raw = urllib.parse.urlparse(raw).netloc
+    raw = raw.rsplit("@", 1)[-1].rstrip("/")
+    return raw.lower()
+
+
+def host_key(value: str | None) -> str:
+    host = normalize_host(value)
+    if host.startswith("["):
+        return host.split("]", 1)[0] + "]"
+    return host.split(":", 1)[0]
+
+
+def parse_remote_url(url: str) -> tuple[str, str] | None:
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    if "://" in raw:
+        parsed = urllib.parse.urlparse(raw)
+        if not parsed.netloc:
+            return None
+        host = normalize_host(parsed.netloc)
+        path = parsed.path
+    else:
+        match = re.match(r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$", raw)
+        if not match:
+            return None
+        host = normalize_host(match.group(1))
+        path = match.group(2)
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    if not host or not path:
+        return None
+    return host, path
+
+
+def detect_forge(host: str, requested: str, env: dict[str, str]) -> str:
+    if requested in ("github", "gitlab"):
+        return requested
+    key = host_key(host)
+    if key in ("github.com", "www.github.com"):
+        return "github"
+    gitlab_host = env.get("GITLAB_HOST", "")
+    if gitlab_host and key and key == host_key(gitlab_host):
+        return "gitlab"
+    if "gitlab" in key:
+        return "gitlab"
+    return "github"
+
+
+def cli_env(forge: str, host: str) -> dict[str, str]:
+    env = os.environ.copy()
+    if forge == "gitlab" and host:
+        env["GITLAB_HOST"] = host
+    if forge == "github" and host and host_key(host) not in ("github.com", "www.github.com"):
+        env["GH_HOST"] = host
+    return env
+
+
+def repo_from_path(path: str, forge: str) -> str:
+    parts = [part for part in path.strip("/").split("/") if part]
+    if not parts:
+        return ""
+    if forge == "github":
+        return "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
+    return "/".join(parts)
+
+
+def state_key(forge: str, host: str, repo: str, pr: int) -> str:
+    slug = repo.replace("/", "__")
+    if forge == "gitlab":
+        return f"gitlab__{host.replace(':', '_')}__{slug}__{pr}"
+    if host and host_key(host) not in ("github.com", "www.github.com"):
+        return f"github__{host.replace(':', '_')}__{slug}__{pr}"
+    return f"{slug}__{pr}"
+
+
+def bot_name(text: str | None) -> str | None:
+    """Which review bot a login or check name belongs to, if any."""
+    lowered = (text or "").lower()
+    return next((bot for bot in GATING_BOTS + ADVISORY_BOTS if bot in lowered), None)
+
+
+def who(node: Json) -> tuple[str, bool]:
+    author = node.get("author") or {}
+    return author.get("login") or "ghost", author.get("__typename") == "Bot"
+
+
+def plain(body: str) -> str:
+    body = re.sub(r"<!--.*?-->", " ", body or "", flags=re.DOTALL)
+    return html.unescape(re.sub(r"<[^>]+>", " ", body))
+
+
+def snippet(body: str, limit: int = 100) -> str:
+    text = re.sub(r"\s+", " ", plain(body)).strip()
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def verdict(body: str) -> str:
+    """The verdict line of a bot summary (Macroscope, Greptile), if it has one."""
+    for line in plain(body).splitlines():
+        if re.search(r"verdict|confidence score", line, re.IGNORECASE):
+            return snippet(line.replace("*", ""), 80)
+    return ""
+
+
+def digest(body: str) -> str:
+    return hashlib.sha1(re.sub(r"\s+", " ", plain(body)).encode()).hexdigest()[:12]
+
+
+def checkout_remote() -> tuple[str, str] | None:
+    try:
+        proc = subprocess.run(
+            ["git", "remote", "get-url", "origin"], capture_output=True, text=True, timeout=15
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return parse_remote_url(proc.stdout.strip())
+
+
+def parse_target(
+    raw: str | None,
+    repo_arg: str | None,
+    forge_arg: str,
+    host_arg: str | None,
+) -> tuple[str, str, str, int]:
+    if raw is None or not raw.strip():
+        fail(
+            "missing PR or MR number. Did a variable expand to nothing? "
+            "Usage: pr-wait <pr|mr> [--repo owner/name|group/sub/project]"
+        )
+    text = raw.strip()
+    url_forge = ""
+    url_host = ""
+    url_repo = ""
+    pr: int | None = None
+    gh_url = GH_URL.fullmatch(text)
+    gl_url = GL_URL.fullmatch(text) if gh_url is None else None
+    if gh_url:
+        url_forge, url_host, url_repo = "github", gh_url.group("host"), gh_url.group("repo")
+        pr = int(gh_url.group("num"))
+    elif gl_url:
+        url_forge, url_host, url_repo = "gitlab", gl_url.group("host"), gl_url.group("repo")
+        pr = int(gl_url.group("num"))
+    else:
+        number = re.fullmatch(r"#?(\d+)", text)
+        if number:
+            pr = int(number.group(1))
+        else:
+            fail(f"'{raw}' is not a PR/MR number or URL")
+    assert pr is not None
+    if pr <= 0:
+        fail(f"'{raw}' is not a valid PR/MR number")
+
+    host = normalize_host(host_arg) if host_arg else normalize_host(url_host)
+    repo = repo_arg or url_repo
+    remote = None if repo else checkout_remote()
+    remote_host, remote_path = remote if remote else ("", "")
+    if not host and remote_host:
+        host = remote_host
+
+    if forge_arg in ("github", "gitlab"):
+        forge = forge_arg
+    elif url_forge:
+        forge = url_forge
+    elif repo and repo.count("/") > 1 and not (host and host_key(host) in ("github.com", "www.github.com")):
+        forge = "gitlab"
+    elif host:
+        forge = detect_forge(host, "auto", os.environ)
+    elif os.environ.get("GITLAB_HOST"):
+        forge = "gitlab"
+    else:
+        forge = "github"
+
+    if not repo and remote_path:
+        repo = repo_from_path(remote_path, forge)
+    if not repo:
+        label = "GitHub" if forge == "github" else "GitLab"
+        fail(f"no --repo given and the current directory has no {label} remote")
+    if not host:
+        if forge == "gitlab":
+            host = normalize_host(os.environ.get("GITLAB_HOST")) or "gitlab.com"
+        else:
+            host = "github.com"
+
+    env = cli_env(forge, host)
+    if forge == "github":
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+            fail(f"'{repo}' is not owner/name")
+        if not shutil.which("gh"):
+            fail("gh is not installed")
+        try:
+            gh(["pr", "view", str(pr), "-R", repo, "--json", "number"], env=env)
+        except GhError as error:
+            if not error.transient:  # a transient failure is retried by the poll loop
+                fail(f"cannot read {repo}#{pr}: {error}")
+    else:
+        if not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)+", repo):
+            fail(f"'{repo}' is not a GitLab project path (group/project or group/subgroup/project)")
+        if not shutil.which("glab"):
+            fail("glab is not installed")
+        project = urllib.parse.quote(repo, safe="")
+        try:
+            glab(["api", f"projects/{project}/merge_requests/{pr}"], env=env)
+        except GhError as error:
+            if not error.transient:
+                fail(f"cannot read {repo}!{pr}: {error}")
+    return forge, host, repo, pr
+
+
+def lock(key: str, target: str) -> Any:
+    """Hold a per-PR/MR lock for the life of the process. The OS drops it on exit."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    handle = open(STATE_DIR / f"{key}.lock", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.seek(0)
+        pid = handle.read().strip() or "unknown"
+        handle.close()
+        fail(
+            f"pid {pid} already watches {target}, so this watcher exits to avoid "
+            f"duplicate events. If no events reach you from it, run `kill {pid}` and start again."
+        )
+    handle.seek(0)
+    handle.truncate()
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return handle
+
+
+def required_checks(repo: str, base: str, env: dict[str, str] | None = None) -> set[str]:
+    """Required check names for the base branch, from rulesets and classic branch
+    protection. Knowing them up front means a required check that has not started
+    yet counts as pending, instead of green by omission. GitLab has no rulesets
+    endpoint here, so it lets every CI check gate."""
+    sources = (
+        (
+            f"repos/{repo}/rules/branches/{base}",
+            '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context',
+        ),
+        (f"repos/{repo}/branches/{base}/protection/required_status_checks", ".contexts[]?, .checks[]?.context"),
+    )
+    names: set[str] = set()
+    for path, jq in sources:
+        try:
+            names.update(gh_lines(["api", path, "--jq", jq], env=env))
+        except GhError as error:
+            if "HTTP 404" not in str(error):  # 404 means no protection, which is normal
+                log(f"could not read required checks from {path}: {error}")
+    return names
+
+
+def gl_bucket(status: str | None) -> str:
+    value = str(status or "").lower()
+    if value in ("failed", "canceled", "cancelled", "failure"):
+        return "fail"
+    if value in ("success", "skipped", "manual"):
+        return "pass"
+    return "pending"
+
+
+def gl_author(author: Any) -> Json:
+    if not isinstance(author, dict):
+        return {"login": "ghost", "__typename": "User"}
+    login = str(author.get("username") or author.get("name") or "ghost")
+    is_bot = bool(author.get("bot")) or bool(BOT_USER.search(login))
+    return {"login": login, "__typename": "Bot" if is_bot else "User"}
+
+
+class Watcher:
+    def __init__(self, forge: str, host: str, repo: str, pr: int, until: str, interval: int) -> None:
+        self.forge, self.host = forge, host
+        self.repo, self.pr, self.until, self.interval = repo, pr, until, interval
+        self.owner, _, self.name = repo.partition("/")
+        self.env = cli_env(forge, host)
+        self.target = f"{repo}!{pr}" if forge == "gitlab" else f"{repo}#{pr}"
+        self.key = state_key(forge, host, repo, pr)
+        self.path = STATE_DIR / f"{self.key}.json"
+        state = self.load()
+        # First run for this PR/MR: record what exists and report nothing.
+        self.baseline = state is None
+        self.state: Json = state or {"reported": [], "summaries": {}, "base_oid": None, "merge_state": None}
+        self.reported: set[str] = set(self.state["reported"])
+        self.printed: set[str] = set()
+        self.events = 0
+        self.required: set[str] | None = None
+        self.prev_snapshot: list[tuple[str, str]] | None = None
+        self.pr_files: dict[str, set[str]] = {}
+        self.raw_mr: Json | None = None
+        self._gitlab_user: str | None = None
+
+    def load(self) -> Json | None:
+        try:
+            if time.time() - self.path.stat().st_mtime > STALE_STATE_SECONDS:
+                return None
+            return json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    def save(self) -> None:
+        self.state["reported"] = sorted(self.reported)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.state))
+        tmp.replace(self.path)
+
+    def say(self, line: str) -> None:
+        if line not in self.printed:
+            self.printed.add(line)
+            print(f"#{self.pr} {line}", flush=True)
+
+    def emit(self, key: str, line: str) -> None:
+        """Print an event once per PR/MR, across restarts."""
+        if key in self.reported:
+            return
+        self.reported.add(key)
+        if not self.baseline:
+            self.events += 1
+            self.say(line)
+
+    def finish(self, code: int, lines: Sequence[str] = ()) -> NoReturn:
+        for line in lines:
+            self.say(line)
+        self.save()
+        sys.exit(code)
+
+    # --- GitHub / GitLab raw fetches -------------------------------------
+
+    def glab_json(self, endpoint: str, allow: tuple[int, ...] = (0,)) -> Any:
+        proc = glab(["api", endpoint], allow=allow, env=self.env)
+        try:
+            return json.loads(proc.stdout or "null")
+        except ValueError as error:
+            raise GhError(f"bad JSON from glab api {endpoint}: {error}", False) from error
+
+    def fetch_pr(self) -> Json:
+        if self.forge == "gitlab":
+            return self.fetch_mr()
+        proc = gh([
+            "api", "graphql", "-f", f"query={QUERY}",
+            "-f", f"owner={self.owner}", "-f", f"name={self.name}", "-F", f"number={self.pr}",
+        ], env=self.env)
+        data = json.loads(proc.stdout)["data"]
+        pr = data["repository"]["pullRequest"]
+        pr["viewer"] = data["viewer"]["login"]
+        return pr
+
+    def gitlab_user(self) -> str:
+        if self._gitlab_user is None:
+            data = self.glab_json("user")
+            self._gitlab_user = str(data.get("username") or "") if isinstance(data, dict) else ""
+        return self._gitlab_user
+
+    def fetch_mr(self) -> Json:
+        project = urllib.parse.quote(self.repo, safe="")
+        mr = self.glab_json(f"projects/{project}/merge_requests/{self.pr}")
+        if not isinstance(mr, dict):
+            raise GhError(f"GitLab returned no merge request for {self.target}", False)
+        self.raw_mr = mr
+        raw_state = str(mr.get("state") or "").lower()
+        state = {"opened": "OPEN", "locked": "OPEN", "merged": "MERGED", "closed": "CLOSED"}.get(
+            raw_state, raw_state.upper()
+        )
+        detailed = str(mr.get("detailed_merge_status") or "")
+        raw_merge = str(mr.get("merge_status") or "")
+        has_conflicts = mr.get("has_conflicts")
+        if has_conflicts is True or detailed == "conflict" or raw_merge == "cannot_be_merged":
+            merge_state = "DIRTY"
+        elif detailed == "need_rebase":
+            merge_state = "BEHIND"
+        elif raw_merge in ("unchecked", "checking") or detailed in ("checking", "unchecked"):
+            merge_state = "UNKNOWN"
+        elif detailed in (
+            "mergeable", "not_approved", "ci_must_pass", "ci_still_running", "discussions_not_resolved",
+            "draft_status", "blocked_status", "external_status_checks", "requested_changes",
+            "jira_association_missing", "security_policy_violations", "locked_paths", "title_regex",
+            "status_checks_must_pass", "not_open",
+        ):
+            merge_state = "CLEAN"
+        elif raw_merge == "can_be_merged":
+            merge_state = "CLEAN"
+        elif detailed:
+            merge_state = detailed.upper()
+        elif raw_merge:
+            merge_state = raw_merge.upper()
+        else:
+            merge_state = "UNKNOWN"
+
+        base = str(mr.get("target_branch") or "")
+        base_oid = None
+        if base:
+            try:
+                branch = self.glab_json(
+                    f"projects/{project}/repository/branches/{urllib.parse.quote(base, safe='')}"
+                )
+                if isinstance(branch, dict):
+                    base_oid = (branch.get("commit") or {}).get("id")
+            except GhError as error:
+                log(f"could not read base branch {base}: {error}")
+
+        web_url = str(mr.get("web_url") or "")
+        comments: list[Json] = []
+        threads: list[Json] = []
+        discussions = self.glab_json(
+            f"projects/{project}/merge_requests/{self.pr}/discussions?per_page=100"
+        )
+        if isinstance(discussions, list):
+            for discussion in discussions:
+                if not isinstance(discussion, dict):
+                    continue
+                notes = [
+                    note for note in (discussion.get("notes") or [])
+                    if isinstance(note, dict) and not note.get("system")
+                ]
+                if not notes:
+                    continue
+                diff_notes = [n for n in notes if n.get("position") or n.get("type") == "DiffNote"]
+                if diff_notes:
+                    resolved = not any(bool(n.get("resolvable")) and not n.get("resolved") for n in notes)
+                    position = next((n.get("position") for n in notes if isinstance(n.get("position"), dict)), {})
+                    where_path = position.get("new_path") or position.get("old_path") or ""
+                    line = position.get("new_line") or position.get("old_line")
+                    nodes = [
+                        {
+                            "id": f"gl:{note.get('id')}",
+                            "url": f"{web_url}#note_{note.get('id')}",
+                            "body": note.get("body") or "",
+                            "author": gl_author(note.get("author")),
+                        }
+                        for note in notes
+                    ]
+                    threads.append({
+                        "isResolved": resolved,
+                        "path": where_path,
+                        "line": line,
+                        "comments": {"nodes": nodes},
+                    })
+                else:
+                    for note in notes:
+                        comments.append({
+                            "id": f"gl:{note.get('id')}",
+                            "url": f"{web_url}#note_{note.get('id')}",
+                            "body": note.get("body") or "",
+                            "author": gl_author(note.get("author")),
+                        })
+        return {
+            "url": web_url,
+            "state": state,
+            "headRefOid": str(mr.get("sha") or ""),
+            "baseRefName": base,
+            "mergeStateStatus": merge_state,
+            "author": gl_author(mr.get("author")),
+            "viewer": self.gitlab_user(),
+            "comments": {"nodes": comments},
+            "reviews": {"nodes": []},
+            "reviewThreads": {"nodes": threads},
+            "baseRef": {"target": {"oid": base_oid}},
+        }
+
+    def fetch_checks(self) -> dict[str, Json]:
+        if self.forge == "gitlab":
+            return self.fetch_gitlab_checks()
+        # gh pr checks exits 8 while checks are pending and 1 when one failed.
+        # Those are states, not errors: read the JSON and ignore the exit code.
+        proc = gh(
+            ["pr", "checks", str(self.pr), "-R", self.repo, "--json", "name,bucket,link,description"],
+            allow=(0, 1, 8),
+            env=self.env,
+        )
+        if not proc.stdout.strip():
+            if "no checks reported" in proc.stderr:
+                return {}
+            raise GhError(proc.stderr.strip() or f"gh pr checks exited {proc.returncode}", False)
+        checks: dict[str, Json] = {}
+        for row in json.loads(proc.stdout):
+            current = checks.get(row["name"])
+            if current is None or RANK.get(row["bucket"], 2) > RANK.get(current["bucket"], 2):
+                checks[row["name"]] = row
+        return checks
+
+    def fetch_gitlab_checks(self) -> dict[str, Json]:
+        project = urllib.parse.quote(self.repo, safe="")
+        mr = self.raw_mr or {}
+        pipeline = mr.get("head_pipeline") if isinstance(mr.get("head_pipeline"), dict) else None
+        if not pipeline or not pipeline.get("id"):
+            try:
+                pipes = self.glab_json(
+                    f"projects/{project}/merge_requests/{self.pr}/pipelines?per_page=1&order_by=id&sort=desc"
+                )
+            except GhError as error:
+                log(f"could not read pipelines: {error}")
+                pipes = []
+            if isinstance(pipes, list) and pipes and isinstance(pipes[0], dict):
+                pipeline = pipes[0]
+        checks: dict[str, Json] = {}
+
+        def put(name: str, bucket: str, link: str, description: str = "") -> None:
+            row = {"name": name, "bucket": bucket, "link": link, "description": description}
+            current = checks.get(name)
+            if current is None or RANK.get(bucket, 2) > RANK.get(current["bucket"], 2):
+                checks[name] = row
+
+        if not pipeline or not pipeline.get("id"):
+            return checks
+        status = str(pipeline.get("status") or "").lower()
+        link = str(pipeline.get("web_url") or "")
+        put("pipeline", gl_bucket(status), link, f"pipeline {status or 'unknown'}")
+        try:
+            jobs = self.glab_json(f"projects/{project}/pipelines/{pipeline['id']}/jobs?per_page=100&include_retried=true")
+        except GhError as error:
+            log(f"could not read pipeline jobs: {error}")
+            jobs = []
+        if isinstance(jobs, list):
+            for job in jobs:
+                if not isinstance(job, dict):
+                    continue
+                name = str(job.get("name") or "job")
+                job_status = str(job.get("status") or "").lower()
+                put(name, gl_bucket(job_status), str(job.get("web_url") or ""), job_status)
+        return checks
+
+    def base_overlap(self, head: str, old: str, new: str) -> list[str]:
+        """Files this PR/MR touches that the new base commits also touch."""
+        if self.forge == "gitlab":
+            project = urllib.parse.quote(self.repo, safe="")
+            try:
+                if head not in self.pr_files:
+                    changes = self.glab_json(f"projects/{project}/merge_requests/{self.pr}/changes")
+                    files: set[str] = set()
+                    rows = changes.get("changes") if isinstance(changes, dict) else []
+                    for change in rows if isinstance(rows, list) else []:
+                        if isinstance(change, dict):
+                            if change.get("new_path"):
+                                files.add(str(change["new_path"]))
+                            if change.get("old_path"):
+                                files.add(str(change["old_path"]))
+                    self.pr_files[head] = files
+                compare = self.glab_json(
+                    f"projects/{project}/repository/compare?from={old}&to={new}&straight=true"
+                )
+                moved: set[str] = set()
+                diffs = compare.get("diffs") if isinstance(compare, dict) else []
+                for diff in diffs if isinstance(diffs, list) else []:
+                    if isinstance(diff, dict):
+                        if diff.get("new_path"):
+                            moved.add(str(diff["new_path"]))
+                        if diff.get("old_path"):
+                            moved.add(str(diff["old_path"]))
+            except GhError as error:
+                log(f"could not compare base commits: {error}")
+                return []
+            return sorted(self.pr_files[head].intersection(moved))
+        try:
+            if head not in self.pr_files:
+                self.pr_files[head] = set(gh_lines(["pr", "diff", str(self.pr), "-R", self.repo, "--name-only"], env=self.env))
+            moved = gh_lines(["api", f"repos/{self.repo}/compare/{old}...{new}", "--jq", ".files[].filename"], env=self.env)
+        except GhError as error:
+            log(f"could not compare base commits: {error}")
+            return []
+        return sorted(self.pr_files[head].intersection(moved))
+
+    def behind(self, base: str, base_oid: str | None, head: str) -> str:
+        """How far the head is behind its base, for the green and ready lines."""
+        if not base_oid:
+            return ""
+        if self.forge == "gitlab":
+            project = urllib.parse.quote(self.repo, safe="")
+            try:
+                data = self.glab_json(
+                    f"projects/{project}/repository/compare?from={head}&to={base_oid}&straight=true"
+                )
+            except GhError:
+                return ""
+            commits = data.get("commits") if isinstance(data, dict) else None
+            if not isinstance(commits, list):
+                return ""
+            count = str(len(commits))
+            return f"; {count} commit{'' if count == '1' else 's'} behind {base}"
+        try:
+            count = gh(["api", f"repos/{self.repo}/compare/{base_oid}...{head}", "--jq", ".behind_by"], env=self.env).stdout.strip()
+        except GhError:
+            return ""
+        return f"; {count} commit{'' if count == '1' else 's'} behind {base}"
+
+    # --- polling ---------------------------------------------------------
+
+    def poll(self) -> None:
+        pr = self.fetch_pr()
+        if pr["state"] == "MERGED":
+            self.finish(0, [f"merged: {pr['url']}"])
+        if pr["state"] == "CLOSED":
+            self.finish(1, [f"closed without merging: {pr['url']}"])
+
+        base = pr["baseRefName"]
+        if self.required is None:
+            self.required = set() if self.forge == "gitlab" else required_checks(self.repo, base, env=self.env)
+            gate = ", ".join(sorted(self.required)) or "none set, so every CI check gates"
+            log(f"watching {self.target} until {self.until}; required checks: {gate}")
+        checks = self.fetch_checks()
+        head = pr["headRefOid"]
+        short = head[:7]
+        mine = {who(pr)[0], pr["viewer"]}
+        comments = pr["comments"]["nodes"]
+        reviews = pr["reviews"]["nodes"]
+        threads = pr["reviewThreads"]["nodes"]
+        self.events = 0
+
+        # Required checks. With no required checks configured, every CI check
+        # gates except the review bots' own checks.
+        gate = self.required or {name for name in checks if not bot_name(name)}
+        label = "required check" if self.required else "check"
+
+        def bucket(name: str) -> str:
+            return checks[name]["bucket"] if name in checks else "pending"
+
+        fail_lines: list[str] = []
+        for name in sorted(gate):
+            if bucket(name) in FAILED:
+                link = checks[name]["link"]
+                fail_lines.append(f"{label} failed: {name} {link}")
+                self.emit(f"fail:{head}:{name}:{link}", fail_lines[-1])
+        watched = {name: c for name, c in checks.items() if bot_name(name) not in ADVISORY_BOTS}
+        gate_done = bool(gate) and all(bucket(n) != "pending" for n in gate)
+        all_done = gate_done and all(c["bucket"] != "pending" for c in watched.values())
+        # Checks appear a few seconds after a push. Two identical polls in a row
+        # guard against calling a half-registered set of checks finished.
+        snapshot = sorted((name, c["bucket"]) for name, c in watched.items())
+        stable = snapshot == self.prev_snapshot
+        self.prev_snapshot = snapshot
+        green = gate_done and stable and not fail_lines
+
+        # People and bots talking. Edits are never events.
+        for comment in comments:
+            login, is_bot = who(comment)
+            if login in mine or bot_name(login) or (is_bot and any(b in login for b in STATUS_BOTS)):
+                continue
+            self.emit(f"c:{comment['id']}", f"comment from {login}: {snippet(comment['body'])} {comment['url']}")
+        for review in reviews:
+            login, is_bot = who(review)
+            if login in mine or is_bot:
+                continue
+            if review["state"] in ("APPROVED", "CHANGES_REQUESTED") or review["body"].strip():
+                state = review["state"].lower().replace("_", " ")
+                self.emit(f"c:{review['id']}", f"review from {login} ({state}): {snippet(review['body'])} {review['url']}")
+        unresolved: list[str] = []
+        for thread in threads:
+            nodes = thread["comments"]["nodes"]
+            if not thread["isResolved"] and nodes:
+                unresolved.append(nodes[0]["url"])
+            where = f"{thread['path']}:{thread['line']}" if thread["line"] else thread["path"]
+            for index, comment in enumerate(nodes):
+                login, _ = who(comment)
+                if login in mine:
+                    continue
+                kind = "new thread" if index == 0 else "thread reply"
+                self.emit(f"c:{comment['id']}", f"{kind} from {login} on {where}: {snippet(comment['body'])} {comment['url']}")
+
+        # Review bots on the current head. A bot with checks is done when they
+        # finish. Otherwise it is done once it reviews the head commit or its
+        # summary names the head.
+        bot_status: dict[str, str] = {}
+        reviewed: list[str] = []
+        for bot in GATING_BOTS + ADVISORY_BOTS:
+            own_checks = {name: c for name, c in checks.items() if bot_name(name) == bot}
+            summaries = [c for c in comments if bot_name(who(c)[0]) == bot]
+            own_reviews = [r for r in reviews if bot_name(who(r)[0]) == bot]
+            on_head = any((r.get("commit") or {}).get("oid") == head for r in own_reviews)
+            if own_checks:
+                done = all(c["bucket"] != "pending" for c in own_checks.values())
+            else:
+                done = on_head or any(short in s["body"] for s in summaries)
+            seen = bool(own_checks or summaries or own_reviews)
+            if bot in ADVISORY_BOTS and own_checks:
+                desc = next(iter(own_checks.values()))
+                bot_status[bot] = f"{bot} {desc['description'] or desc['bucket']} (advisory)"
+            elif seen:
+                bot_status[bot] = f"{bot} {'done' if done else 'pending'}{' (advisory)' if bot in ADVISORY_BOTS else ''}"
+            key = f"bot:{bot}:{head}"
+            was_done = key in self.reported
+            if done:
+                if bot in GATING_BOTS:
+                    reviewed.append(bot)
+                failed = [name for name, c in own_checks.items() if c["bucket"] in FAILED]
+                detail = "; ".join(filter(None, [
+                    next((v for v in map(verdict, (s["body"] for s in summaries)) if v), ""),
+                    f"failed: {', '.join(failed)}" if failed else "",
+                ]))
+                tag = " (advisory, not waited on)" if bot in ADVISORY_BOTS else ""
+                self.emit(key, f"{bot} finished on {short}{': ' + detail if detail else ''}{tag}")
+            if bot in GATING_BOTS:
+                for s in summaries:
+                    new, old = digest(s["body"]), self.state["summaries"].get(s["id"])
+                    self.state["summaries"][s["id"]] = new
+                    if was_done and old and old != new:
+                        text = verdict(s["body"]) or snippet(s["body"])
+                        self.emit(f"summary:{s['id']}:{new}", f"{bot} summary changed on {short}: {text} {s['url']}")
+
+        # Base branch and merge state.
+        base_oid = ((pr.get("baseRef") or {}).get("target") or {}).get("oid")
+        old_base = self.state["base_oid"]
+        if base_oid and old_base and base_oid != old_base and not self.baseline:
+            touched = self.base_overlap(head, old_base, base_oid)
+            if touched:
+                more = f" and {len(touched) - 5} more" if len(touched) > 5 else ""
+                self.emit(
+                    f"base:{base_oid}",
+                    f"{base} moved to {base_oid[:7]} and touches files in this PR: {', '.join(touched[:5])}{more}",
+                )
+        if base_oid:
+            self.state["base_oid"] = base_oid
+        merge_state = pr["mergeStateStatus"]
+        dirty_line = f"merge state is DIRTY: the branch conflicts with {base}, rebase it"
+        behind_line = f"merge state is BEHIND: update the branch from {base} before merging"
+        if merge_state != "UNKNOWN":
+            if merge_state in ("BEHIND", "DIRTY") and self.state["merge_state"] != merge_state:
+                line = dirty_line if merge_state == "DIRTY" else behind_line
+                self.emit(f"merge:{merge_state}:{head}:{base_oid}", line)
+            self.state["merge_state"] = merge_state
+
+        # One summary line per head once all checks finish.
+        counts: dict[str, int] = {}
+        for c in watched.values():
+            counts[c["bucket"]] = counts.get(c["bucket"], 0) + 1
+        failed_names = sorted(name for name, c in watched.items() if c["bucket"] in FAILED)
+        parts = [
+            ", ".join(f"{n} {b}" for b, n in sorted(counts.items()))
+            + (f" ({', '.join(failed_names)})" if failed_names else ""),
+            f"required {sum(bucket(n) in ('pass', 'skipping') for n in self.required)}/{len(self.required)} green"
+            if self.required
+            else "",
+            ", ".join(bot_status[b] for b in GATING_BOTS + ADVISORY_BOTS if b in bot_status)
+            or "no Greptile or Macroscope yet",
+            f"{len(unresolved)} unresolved threads",
+            f"merge state {merge_state}",
+        ]
+        summary = "; ".join(p for p in parts if p)
+        checks_key = f"checks:{head}"
+
+        # Decide whether to stop. A green or ready line carries the same summary
+        # as the checks line, so it marks that event as reported.
+        if self.until != "any-change":
+            if merge_state == "DIRTY":
+                self.finish(1, [dirty_line])
+            if fail_lines:
+                self.finish(1, fail_lines)
+            if green and self.until == "green":
+                self.reported.add(checks_key)
+                self.finish(0, [f"green on {short}: {summary}{self.behind(base, base_oid, head)}"])
+            # ready waits for Greptile or Macroscope, never for CodeRabbit.
+            if green and reviewed:
+                if unresolved:
+                    self.finish(1, [f"blocked by {len(unresolved)} unresolved threads on {short}: {' '.join(unresolved)}"])
+                if merge_state == "BEHIND":
+                    self.finish(1, [behind_line])
+                self.reported.add(checks_key)
+                self.finish(0, [f"ready on {short}: {summary}{self.behind(base, base_oid, head)}"])
+        if all_done and (stable or self.baseline):
+            self.emit(checks_key, f"checks finished on {short}: {summary}")
+        if self.until == "any-change" and self.events:
+            self.finish(0)
+
+    def run(self) -> NoReturn:
+        failures = 0
+        while True:
+            try:
+                self.poll()
+                failures = 0
+            except GhError as error:
+                if not error.transient:
+                    self.finish(1, [f"pr-wait stopped: {error}"])
+                failures += 1
+                log(f"poll failed ({failures}/{MAX_FAILED_POLLS}): {error}")
+                if failures >= MAX_FAILED_POLLS:
+                    self.finish(1, [f"pr-wait stopped: forge unreachable for {failures} polls: {error}"])
+            else:
+                self.save()
+                if self.baseline:
+                    log(f"baseline recorded for {self.target}; reporting only new events")
+                self.baseline = False
+            time.sleep(self.interval)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="pr-wait", description="Watch a GitHub PR or GitLab MR and print one line per real event."
+    )
+    parser.add_argument("pr", nargs="?", help="PR/MR number or URL")
+    parser.add_argument("--repo", help="owner/name (GitHub) or group/subgroup/project (GitLab); default: from the URL or the current checkout")
+    parser.add_argument("--forge", choices=("auto", "github", "gitlab"), default="auto")
+    parser.add_argument("--host", help="forge hostname; default: from the URL, the checkout remote, GITLAB_HOST, or the public host")
+    parser.add_argument("--until", choices=("green", "ready", "any-change"), default="ready")
+    parser.add_argument("--interval", type=int, default=20, help="seconds between polls (default 20, min 5)")
+    args = parser.parse_args()
+    forge, host, repo, pr = parse_target(args.pr, args.repo, args.forge, args.host)
+    target = f"{repo}!{pr}" if forge == "gitlab" else f"{repo}#{pr}"
+    _lock = lock(state_key(forge, host, repo, pr), target)
+    Watcher(forge, host, repo, pr, args.until, max(args.interval, 5)).run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)

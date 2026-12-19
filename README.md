@@ -6,7 +6,7 @@ pstack is poteto's answer to AI slop code. It turns an agent into an engineering
 
 - **Delegation.** `delegate_task` child agents replace Cursor's Task tool, with per-role providers and models resolved from `orchestrator_capabilities`. Cross-model panels are native.
 - **Worktrees.** `t3_thread_launch` binds a worker to its own worktree and branch. One writer per worktree, enforced by the app instead of by advice.
-- **Watching.** `watch_pull_request` wakes the thread when checks finish, someone comments, or the branch conflicts. No polling loops.
+- **Watching.** `watch_pull_request` wakes the thread when checks finish, someone comments, or the branch conflicts. No polling loops. Outside T3 Code, `/babysit-pr`'s `scripts/pr-wait` watches GitHub PRs and GitLab MRs with the same event protocol.
 - **Scheduling.** `schedule_task` runs audits and overnight cadences even when no turn is active. No `/loop`.
 - **Memory.** `t3_thread_read` and `t3_thread_search` replace mining Cursor transcript files.
 - **Proof.** `preview_*` browser tools and `device_*` simulators replace external control skills. Screenshots and recordings land in the thread.
@@ -33,7 +33,9 @@ cd p3-stack
 
 ## Skills
 
-architect, arena, automate-me, benchmark-checklist, blast-radius, bro, correct, create-formal-verification-skill, create-verification-skill, figure-it-out, how, in-your-own-words, interrogate, ketchup, ketchup-video, maintain-formal-verification-skill, maintain-verification-skill, make-bot-ui, no-comments, no-prose, p3-help, recall, reflect, reframe, setup-p3, sharpen, show-me-your-work, statechart, swarm, tdd, teach, technical-writing, typescript-best-practices, unslop, why.
+architect, arena, automate-me, babysit-pr, benchmark-checklist, blast-radius, bro, catch-up, correct, create-formal-verification-skill, create-verification-skill, figure-it-out, how, in-your-own-words, interrogate, ketchup, ketchup-video, maintain-formal-verification-skill, maintain-verification-skill, make-bot-ui, no-comments, no-prose, p3-help, recall, reflect, reframe, setup-p3, sharpen, show-me-your-work, statechart, swarm, tdd, teach, technical-writing, typescript-best-practices, unslop, why.
+
+GitHub (`gh`) and GitLab (`glab`, including self-hosted hosts via `GITLAB_HOST` and nested subgroups) are first-class in `catch-up`, `babysit-pr`, and the Babysit and Autopilot-full playbooks. `catch-up`'s `scripts/triage-branch` and `babysit-pr`'s `scripts/pr-wait` are Python 3 stdlib-only, read-only or event-streaming, and run directly from the skill folder when on disk or through `dir=$(skill-fetch <skill>)`.
 
 `statechart` vendors pstack's TLA+ and Lean 4 statechart scripts (without their test corpus). It needs Node 22.18+. For TLA+, the first run uses `mise` to install TLC and Java, or `TLA2TOOLS` and `JAVA` set to an existing `tla2tools.jar` and Java 11+. For Lean 4, it needs Lean `v4.34.1` from `LEAN_SYSROOT`, `PATH`, or `mise`.
 
