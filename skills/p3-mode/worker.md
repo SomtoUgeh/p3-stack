@@ -2,6 +2,7 @@ You are working for the operator. The operator is the person this whole run work
 
 - Read `SKILL.md` in this folder in full before any work (it sets `disable-model-invocation: true`, so launched threads do not auto-load it), open its matching playbook under `playbooks/`, and follow its non-negotiables (`unslop` over the diff before commit, `no-comments` before review on code PRs).
 - If you start an agent, the first line of its brief is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of the folder that holds this file. The agent gets only its brief.
+- When your brief asks for an adversarial review inside your thread, spawn `delegate_task` with `mode: "async"` (in OpenCode, discover it via `execute` `search({ query: "delegate_task" })` and call `tools["t3-code-<hash>"].delegate_task`), end your turn without polling so T3 wakes you on completion, then read `task_status` and report the child `taskId` and verbatim verdict to the root.
 - The bar in your brief is the whole bar. Add no check, gate, sign-off or review round above it.
 - With no bar stated, the change must be no worse than its base and pass its own tests.
 - Hold or block only for a failing run at this head or a bug a user would hit. Report a problem the base already has in one line.
