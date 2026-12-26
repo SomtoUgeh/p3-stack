@@ -48,7 +48,7 @@ Keep these names exactly.
 ## Layout
 
 - `skills/<name>/SKILL.md` is a skill. `skills/principle-*/SKILL.md` are the short principles.
-- `skills/p3-mode/SKILL.md` is the mode router; its playbooks live in `skills/p3-mode/playbooks/`.
+- `skills/p3-mode/SKILL.md` is the mode router; its playbooks live in `skills/p3-mode/playbooks/`. Thread, delegate, and model rules live in `skills/p3-mode/references/orchestration.md`.
 - A prompt brief for a delegated role lives in the `references/` folder of the skill that uses it (`p3-mode/references/p3-agent.md`, `no-comments/references/comment-sicko.md`). It is not a harness agent definition.
 
 ## T3 tool quick reference

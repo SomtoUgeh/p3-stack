@@ -28,6 +28,22 @@ THREAD_ID = re.compile(
 )
 MARKDOWN_LINK = re.compile(r"(?:\]\(|^ {0,3}\[[^\]]+\]:)\s*<?([^)\s>]+)")
 EXTERNAL_OR_PLACEHOLDER = re.compile(r"[a-z][a-z0-9+.-]*:|#|/abs/", re.IGNORECASE)
+SUBAGENTS_POINTER = re.compile(
+    r"\bsubagents\b[*_`\"')\]]*\s+section\b|\bsection\s+(?:on\s+|named\s+|called\s+)?[*_`\"'(\[]*subagents\b|#subagents\b",
+    re.IGNORECASE,
+)
+
+SKILL = "skills/p3-mode/SKILL.md"
+ORCHESTRATION = "skills/p3-mode/references/orchestration.md"
+KEPT_RULES = (
+    "Open [`references/orchestration.md`](references/orchestration.md) before you start an agent or a thread, or choose a model.",
+    "An orchestrator root launches independent work units (PR or feature owners, releases, cross-machine builds, standalone ops or audits) as standalone top-level threads via `t3_thread_launch`",
+    "keeps zero review or ops `delegate_task` sub-agents nested under the root",
+    "Inside a self-contained work thread, spawn bounded sub-tasks that belong to that work unit with `delegate_task`.",
+    "Never pass `delegatedFrom` on `t3_thread_launch` (reasons in `playbooks/autopilot-full.md`, step 2).",
+    "the first line of its brief is `Read <path>/worker.md before anything else.`",
+    "You own every delegate's work.",
+)
 
 Finding = tuple[str, int]
 
@@ -91,6 +107,15 @@ def named_playbooks(skill: str) -> list[tuple[int, str]]:
     return [(skill.count("\n", 0, offset) + 1, name) for offset, name in listed + linked]
 
 
+def missing_rules(skill: str) -> list[str]:
+    text = " ".join(skill.split())
+    return [rule for rule in KEPT_RULES if rule not in text]
+
+
+def stale_pointers(name: str, text: str) -> list[Finding]:
+    return [(name, text.count("\n", 0, match.start()) + 1) for match in SUBAGENTS_POINTER.finditer(text)]
+
+
 class SkillTextTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -102,11 +127,10 @@ class SkillTextTest(unittest.TestCase):
             self.fail("\n".join(report(finding, self.private) for finding in findings))
 
     def test_every_playbook_named_in_the_skill_exists(self):
-        skill = "skills/p3-mode/SKILL.md"
-        named = named_playbooks(self.files[skill])
+        named = named_playbooks(self.files[SKILL])
         self.assertTrue(any(name == "session-pickup" for _, name in named), "playbook list not found")
         self.assert_none([
-            (skill, number)
+            (SKILL, number)
             for number, name in named
             if f"skills/p3-mode/playbooks/{name}.md" not in self.files
         ])
@@ -117,6 +141,20 @@ class SkillTextTest(unittest.TestCase):
             for name, text in self.files.items()
             if name.endswith(".md")
             for link in broken_links(name, text, set(self.files))
+        ])
+
+    def test_orchestration_reference_exists(self):
+        self.assertIn(ORCHESTRATION, self.files)
+
+    def test_skill_keeps_the_ownership_rules(self):
+        self.assertEqual(missing_rules(self.files[SKILL]), [])
+
+    def test_no_pointer_to_the_moved_subagents_text(self):
+        self.assert_none([
+            pointer
+            for name, text in self.files.items()
+            if name.startswith("skills/")
+            for pointer in stale_pointers(name, text)
         ])
 
     def test_no_home_paths(self):
@@ -162,6 +200,23 @@ class PatternTest(unittest.TestCase):
         self.assertEqual(
             named_playbooks(skill), [(7, "bug-fix"), (7, "session-pickup"), (9, "opening-a-pr"), (1, "Eval")]
         )
+
+    def test_missing_rule_is_reported(self):
+        self.assertEqual(missing_rules("\n".join(KEPT_RULES)), [])
+        for rule in KEPT_RULES:
+            self.assertEqual(missing_rules(" ".join(kept for kept in KEPT_RULES if kept != rule)), [rule])
+
+    def test_stale_pointer_is_reported(self):
+        for pointer in (
+            "per the Subagents section",
+            "per the **Subagents** section",
+            "per the Subagents\nsection",
+            "see the section on subagents",
+            "[model rules](../SKILL.md#subagents)",
+        ):
+            self.assertEqual(stale_pointers("a.md", f"text\n{pointer}"), [("a.md", 2)])
+        for text in ("## Subagents", "- **Subagents**: default, parallelism", "p3-stack spends extra tokens on subagents"):
+            self.assertEqual(stale_pointers("a.md", text), [])
 
     def test_broken_link_is_reported(self):
         tracked = {"LICENSE", "docs/a.md", "docs/b/c.md"}
