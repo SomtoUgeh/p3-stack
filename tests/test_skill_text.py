@@ -83,12 +83,12 @@ def named_playbooks(skill: str) -> list[tuple[int, str]]:
     end = skill.find("\n## ", section)
     body = skill[: end if end != -1 else None].rstrip()
     start = body.rindex("\n\n") + 2
-    listed = [(start + match.start(), match[0]) for match in re.finditer(r"[^\s,.][^,.]*", body[start:])]
-    linked = [(match.start(), match[1]) for match in re.finditer(r"playbooks/([\w-]+)\.md", skill)]
-    return [
-        (skill.count("\n", 0, offset) + 1, "-".join(title.lower().split()))
-        for offset, title in listed + linked
+    listed = [
+        (start + match.start(), "-".join(match[0].lower().split()))
+        for match in re.finditer(r"[^\s,.][^,.]*", body[start:])
     ]
+    linked = [(match.start(), match[1]) for match in re.finditer(r"playbooks/([\w-]+)\.md", skill)]
+    return [(skill.count("\n", 0, offset) + 1, name) for offset, name in listed + linked]
 
 
 class SkillTextTest(unittest.TestCase):
@@ -154,13 +154,13 @@ class PatternTest(unittest.TestCase):
         uuid = "-".join(["0a1b2c3d", "0a1b", "0a1b", "0a1b", "0a1b2c3d4e5f"])
         self.assertEqual(report((f"docs/handover_{uuid}.md", 0), []), "docs/handover_<private>.md:0")
 
-    def test_wrapped_playbook_list_is_read_in_full(self):
+    def test_playbook_names_keep_their_lines_and_path_case(self):
         skill = (
-            "see `playbooks/eval.md`\n\n## Playbooks\n\nintro, text.\n\n"
+            "see `playbooks/Eval.md`\n\n## Playbooks\n\nintro, text.\n\n"
             "Bug fix, Session\npickup,\nOpening a PR.\n\n## Next\n\nother, words.\n"
         )
         self.assertEqual(
-            named_playbooks(skill), [(7, "bug-fix"), (7, "session-pickup"), (9, "opening-a-pr"), (1, "eval")]
+            named_playbooks(skill), [(7, "bug-fix"), (7, "session-pickup"), (9, "opening-a-pr"), (1, "Eval")]
         )
 
     def test_broken_link_is_reported(self):
