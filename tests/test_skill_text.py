@@ -5,7 +5,7 @@ Run with `uv run python tests/test_skill_text.py`.
 
 To also reject private names, list one case-insensitive regular expression per
 line in `~/.config/p3-stack/private-names.txt`. That check is skipped when the
-file is absent. Failures report only `file:line`, with private names removed.
+file is absent. Failures report only `file:line`, with private text removed.
 Line 0 is the path of the file.
 """
 
@@ -29,6 +29,8 @@ THREAD_ID = re.compile(
 MARKDOWN_LINK = re.compile(r"(?:\]\(|^ {0,3}\[[^\]]+\]:)\s*<?([^)\s>]+)")
 EXTERNAL_OR_PLACEHOLDER = re.compile(r"[a-z][a-z0-9+.-]*:|#|/abs/", re.IGNORECASE)
 
+Finding = tuple[str, int]
+
 
 def tracked_text() -> dict[str, str]:
     names = subprocess.run(
@@ -48,26 +50,27 @@ def private_patterns() -> list[re.Pattern[str]]:
     return [re.compile(line.strip(), re.IGNORECASE) for line in lines if line.strip()]
 
 
-def redact(finding: str, private: list[re.Pattern[str]]) -> str:
-    for pattern in private:
-        finding = pattern.sub("<private>", finding)
-    return finding
+def report(finding: Finding, private: list[re.Pattern[str]]) -> str:
+    name, number = finding
+    for pattern in (HOME_PATH, THREAD_ID, *private):
+        name = pattern.sub("<private>", name)
+    return f"{name}:{number}"
 
 
-def locations(pattern: re.Pattern[str], files: dict[str, str]) -> list[str]:
+def locations(pattern: re.Pattern[str], files: dict[str, str]) -> list[Finding]:
     return [
-        f"{name}:{number}"
+        (name, number)
         for name, text in files.items()
         for number, line in enumerate([name, *text.splitlines()])
         if pattern.search(line)
     ]
 
 
-def broken_links(name: str, text: str, tracked: set[str]) -> list[str]:
+def broken_links(name: str, text: str, tracked: set[str]) -> list[Finding]:
     published = tracked | {str(parent) for path in tracked for parent in PurePosixPath(path).parents}
     folder = posixpath.dirname(name)
     return [
-        f"{name}:{number}"
+        (name, number)
         for number, line in enumerate(text.splitlines(), 1)
         for target in MARKDOWN_LINK.findall(line)
         if not EXTERNAL_OR_PLACEHOLDER.match(target)
@@ -76,15 +79,16 @@ def broken_links(name: str, text: str, tracked: set[str]) -> list[str]:
 
 
 def named_playbooks(skill: str) -> list[tuple[int, str]]:
-    lines = skill.rstrip().splitlines()
-    titles = lines[-1].rstrip(".").split(",")
-    listed = [(len(lines), title.strip().lower().replace(" ", "-")) for title in titles]
-    linked = [
-        (number, name)
-        for number, line in enumerate(lines, 1)
-        for name in re.findall(r"playbooks/([\w-]+)\.md", line)
+    section = skill.index("\n## Playbooks\n") + 1
+    end = skill.find("\n## ", section)
+    body = skill[: end if end != -1 else None].rstrip()
+    start = body.rindex("\n\n") + 2
+    listed = [(start + match.start(), match[0]) for match in re.finditer(r"[^\s,.][^,.]*", body[start:])]
+    linked = [(match.start(), match[1]) for match in re.finditer(r"playbooks/([\w-]+)\.md", skill)]
+    return [
+        (skill.count("\n", 0, offset) + 1, "-".join(title.lower().split()))
+        for offset, title in listed + linked
     ]
-    return listed + linked
 
 
 class SkillTextTest(unittest.TestCase):
@@ -93,16 +97,16 @@ class SkillTextTest(unittest.TestCase):
         cls.files = tracked_text()
         cls.private = private_patterns()
 
-    def assert_none(self, findings: list[str]):
+    def assert_none(self, findings: list[Finding]):
         if findings:
-            self.fail("\n".join(redact(finding, self.private) for finding in findings))
+            self.fail("\n".join(report(finding, self.private) for finding in findings))
 
     def test_every_playbook_named_in_the_skill_exists(self):
         skill = "skills/p3-mode/SKILL.md"
         named = named_playbooks(self.files[skill])
         self.assertTrue(any(name == "session-pickup" for _, name in named), "playbook list not found")
         self.assert_none([
-            f"{skill}:{number}"
+            (skill, number)
             for number, name in named
             if f"skills/p3-mode/playbooks/{name}.md" not in self.files
         ])
@@ -142,17 +146,29 @@ class PatternTest(unittest.TestCase):
         for text in (f"sha256:{digest}", "mcp:launch:<id>", "025f90e"):
             self.assertNotRegex(text, THREAD_ID)
 
-    def test_private_names_are_found_in_paths_and_redacted(self):
-        name = re.compile("orchid", re.IGNORECASE)
-        hits = locations(name, {"docs/Orchid.md": "about ORCHID"})
-        self.assertEqual([redact(hit, [name]) for hit in hits], ["docs/<private>.md:0", "docs/<private>.md:1"])
+    def test_report_removes_private_text_from_paths(self):
+        name = re.compile(r"orchid\.md$", re.IGNORECASE)
+        path = "docs/Orchid.md"
+        self.assertEqual(locations(name, {path: "see ORCHID.md"}), [(path, 0), (path, 1)])
+        self.assertEqual(report((path, 1), [name]), "docs/<private>:1")
+        uuid = "-".join(["0a1b2c3d", "0a1b", "0a1b", "0a1b", "0a1b2c3d4e5f"])
+        self.assertEqual(report((f"docs/handover_{uuid}.md", 0), []), "docs/handover_<private>.md:0")
+
+    def test_wrapped_playbook_list_is_read_in_full(self):
+        skill = (
+            "see `playbooks/eval.md`\n\n## Playbooks\n\nintro, text.\n\n"
+            "Bug fix, Session\npickup,\nOpening a PR.\n\n## Next\n\nother, words.\n"
+        )
+        self.assertEqual(
+            named_playbooks(skill), [(7, "bug-fix"), (7, "session-pickup"), (9, "opening-a-pr"), (1, "eval")]
+        )
 
     def test_broken_link_is_reported(self):
         tracked = {"LICENSE", "docs/a.md", "docs/b/c.md"}
         good = "[a](../LICENSE#top) [b](b/) [c](https://example.com) [d](#here)\n[e]: b/c.md"
         self.assertEqual(broken_links("docs/a.md", good, tracked), [])
         for bad in ("[a](missing.md)", "[a]( ./missing.md )", "[a]: missing.md"):
-            self.assertEqual(broken_links("docs/a.md", f"text\n{bad}", tracked), ["docs/a.md:2"])
+            self.assertEqual(broken_links("docs/a.md", f"text\n{bad}", tracked), [("docs/a.md", 2)])
 
 
 if __name__ == "__main__":
