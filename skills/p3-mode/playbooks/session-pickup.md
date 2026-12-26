@@ -17,6 +17,6 @@ When you replace an orchestrator thread, follow these steps, then route the rema
 1. Start only on the operator's yes. Read the handover note, then compare it with the live threads (`t3_thread_list`, plus `t3_thread_read` on each worker ID in the trail), pending requests (`t3_pending_request`), and schedules (`list_scheduled_tasks`). Live state wins.
 2. Send the new thread ID once to each unsettled worker that reports to the old thread. Use `t3_thread_send` with `mode: "auto"` and a `clientRequestId` built from the old, new, and worker thread IDs. Tell the worker that nothing else changes.
 3. Move the schedules bound to the old thread. From the new thread, call `schedule_task` with the `scheduledTaskId` and `bindToCurrentThread: true`. Leave schedules that belong to other threads.
-4. Read every message on the old thread after the note was written, and its full queue (`t3_queue(action: "list")`, then `read`). Record each result once. Cancel only the queue items that you handled.
+4. Read every message on the old thread after the note was written, and every page of its queue. Pass the old thread's `threadId` on each `t3_queue` call (`list`, `read`, `cancel`), because the default is your own queue. Record each result once. Cancel only the queue items that you handled.
 5. Wait for the old thread to go idle, then repeat step 4.
 6. Settle the old thread with `t3_thread_organize`. Do not archive it, because archiving drops completion notices.
