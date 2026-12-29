@@ -1,0 +1,65 @@
+{
+  "project": "Field Notes",
+  "purpose": "Let field workers save notes offline and share them when they reconnect.",
+  "as_of": "2026-03-19T15:40:00Z",
+  "promises": [
+    {
+      "id": "P1",
+      "goal": "Offline access",
+      "title": "Saved notes survive a restart",
+      "state": "verified",
+      "proof": "Device review 41",
+      "checked_at": "2026-03-19T14:10:00Z"
+    },
+    {
+      "id": "P2",
+      "goal": "Sync",
+      "title": "A retry creates only one copy",
+      "state": "needs-you",
+      "owner": "Device owner",
+      "next": "Provide a second phone for the offline retry check."
+    },
+    {
+      "id": "P3",
+      "goal": "Sync",
+      "title": "Delivery time to the second phone",
+      "state": "open",
+      "now": "8 seconds in the lab",
+      "target": "5 seconds or less",
+      "owner": "Sync team",
+      "next": "Measure delivery again on a slow connection."
+    }
+  ],
+  "jobs": [
+    {
+      "id": "J1",
+      "title": "Save a permanent ID for each note",
+      "promises": ["P1", "P2"],
+      "state": "accepted",
+      "proof": "Storage review 39",
+      "checked_at": "2026-03-19T12:05:00Z"
+    },
+    {
+      "id": "J2",
+      "title": "Reuse the ID after a lost reply",
+      "promises": ["P2"],
+      "state": "merged",
+      "owner": "Mobile reviewer",
+      "next": "Repeat the lost reply on the release build."
+    },
+    {
+      "id": "J3",
+      "title": "Send saved notes when the signal returns",
+      "promises": ["P3"],
+      "state": "accepted",
+      "proof": "Sync review 42",
+      "checked_at": "2026-03-19T15:30:00Z"
+    }
+  ],
+  "walk": {
+    "title": "Create a note offline, restart, reconnect, and open it on a second phone.",
+    "state": "open",
+    "owner": "Independent reviewer",
+    "next": "Run the whole journey on the release build."
+  }
+}

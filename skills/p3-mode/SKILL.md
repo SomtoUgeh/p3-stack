@@ -17,6 +17,9 @@ The remaining triggers live only here:
 - First message → restate the user's goal and the smallest change that meets it, then proceed. Open each delegation brief, PR `## Why`, and final report with the goal.
 - Starting any agent, whether a `delegate_task` worker or a `t3_thread_launch` thread → the first line of its brief is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of this skill's folder. The operator's rules live in skills that only load from a slash command, and a T3 child agent gets only its brief, so they reach another agent no other way. Keep the rest of the brief to the goal and the task, plus the absolute path of `references/p3-agent.md` for a code-writing delegate.
 - A fork you could settle by running something → prototype it per `playbooks/prototype.md` instead of asking.
+- Before tracing or changing code, [map the affected paths](../project-verification/SKILL.md#trace-the-change) with CodeGraph when available. Give code workers the same instruction and their own checkout path.
+- For a project handoff, use [project verification](../project-verification/SKILL.md) to connect accepted goals to checks. For a progress report or a product page in Claude Artifacts, use [project progress](../project-progress/SKILL.md). Keep a status request read-only.
+- For ongoing coordination across jobs, use [project orchestrator](../project-orchestrator/SKILL.md). For default-branch failures, webhook setup or missed alerts, use [main health](../main-health/SKILL.md). A request to prepare a project stops at a draft and rehearsal unless the user also asked to run it.
 - Code → name the data shape first. Across a function boundary → **architect**. Fan-out → **swarm**. Bakeoff → **arena**. Contested design → **interrogate**.
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
 - Before commit → **unslop** over the diff. Before review → **no-comments**.

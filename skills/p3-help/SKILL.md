@@ -10,7 +10,7 @@ Answer the user's question about p3-stack, hand them a prompt they can send, and
 
 A message that asks for work, such as "use p3-stack to fix this bug", is not a help question. Read [`p3-mode`](../p3-mode/SKILL.md), do the work under it, and mention once that invoking `/p3-mode` keeps the work in this style.
 
-This file maps questions to the skills and playbooks that hold the answers. Those files own the details. Read the file you route to before you quote it, and trust it when it disagrees with this map. The links here are repo-relative, so give the user the file's public copy: `https://github.com/uzairansaruzi/p3-stack/blob/main/` followed by its path.
+This file maps questions to the skills and playbooks that hold the answers. Those files own the details. Read the file you route to before you quote it, and trust it when it disagrees with this map. Link to the installed file or its confirmed public copy in the same fork.
 
 ## Find out what they need
 
@@ -27,7 +27,7 @@ When `p3-models.md` is missing and it matters, ask whether the user wants to pic
 
 1. Install by cloning the repo and running `./install.sh`. It links every skill into `~/.agents/skills/`, where T3 Code reads skills; `./install.sh --project /path/to/repo` targets a project's `.agents/skills/` instead.
 2. Run [`/setup-p3`](../setup-p3/SKILL.md). It asks for a reasoning budget, maps a model to each role, and writes `p3-models.md`. The file applies to new sessions. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
-3. Start a real task with `/p3-mode`, a goal, and a check that can pass or fail.
+3. For a new project, use [the handoff prompt](references/recipes.md#start-a-project) to connect goals, verification, and progress. For a single task, start with `/p3-mode`, a goal, and a check that can pass or fail.
 
 Installing changes nothing until the user invokes a skill. No p3-stack skill loads from the user's words alone. The [README](../../README.md) has the details. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
 
@@ -81,6 +81,10 @@ The default answer is `/p3-mode`, which runs most of the others when its steps n
 | Turn what a finished task taught into skill edits | [`/reflect`](../reflect/SKILL.md) |
 | Write down the principles this project decides by, so agents settle choices the same way | [`/design-principles`](../design-principles/SKILL.md) |
 | Define how success is measured for the project and each subsystem, or measure it again | [`/project-goals`](../project-goals/SKILL.md) |
+| Map a project with CodeGraph, choose checks for its goals, prune duplicate tests, or hand off unfinished proof | [`/project-verification`](../project-verification/SKILL.md) |
+| See what changed, what works, and what needs them on a local page or a single Claude Artifact | [`/project-progress`](../project-progress/SKILL.md) |
+| Coordinate several owners, pick up a board or hand a project to the next model | [`/project-orchestrator`](../project-orchestrator/SKILL.md) |
+| Rehearse webhook routing, check a missed sign-off or triage a failing default branch | [`/main-health`](../main-health/SKILL.md) |
 | Decide whether a new ask or idea is worth doing, checked against those principles and goals with a real test | [`/empirical-research`](../empirical-research/SKILL.md) |
 | Stop agents from repeating the same mistakes in this repo | [`/correct`](../correct/SKILL.md) |
 | Audit agent-facing prose, replace enforceable rules with code and checks, and prune the rest by blinded ablation | [`/no-prose`](../no-prose/SKILL.md) |
@@ -97,6 +101,7 @@ Close calls:
 - `/recall` rebuilds context across recent threads. `/ketchup` covers only this thread since the user's last message, read-only. `/catch-up` triages an old branch, PR, or MR (`gh` or `glab`) and can drop, modernize, or rework it. Resuming one specific thread, delegated task, or branch is the Session pickup playbook.
 - `/figure-it-out` designs one rigorous run. The Autonomous run playbook drives one task to a finish condition.
 - `/design-principles` holds judgment calls a check can't enforce. `/correct` turns a repeated mistake into a check.
+- `/project-goals` sets the measures. `/project-verification` maps the promises to checks. `/project-progress` reports independent verdicts across sessions. `/ketchup` summarizes this conversation.
 - `/empirical-research` decides whether to do something. `/figure-it-out` and `/architect` start once the answer is do.
 - `/correct` starts from recurring agent mistakes and encodes fixes. `/no-prose` audits existing docs, rules, and skills top-down and deletes prose that fails blinded ablation.
 

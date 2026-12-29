@@ -2,6 +2,22 @@
 
 Swap in the real paths, skills, and done checks. Informal wording works.
 
+## Start a project
+
+> /p3-mode Prepare this project for another model. The user should be able to <finish a specific journey>. Read the agreed principles and goals. Flag missing decisions. Map the code with CodeGraph where available. Use /project-verification to record what works, which checks prove it, and who owns the gaps. Use /project-progress to build a local preview. Leave publishing and schedules unchanged.
+
+- `/project-verification verify <promise>. Follow each caller, check the deployed build, and give me the smallest missing proof.`
+- `/project-progress what changed since the last update, and what needs me?`
+- `/project-progress update our existing private Claude Artifact at <link> from the checked results. Keep the same link and access.`
+
+## Coordinate a project
+
+> /project-orchestrator Prepare this project for several owners. Use the existing goals and verification records. Draft the charter, board and handover. Walk one job through merge with a missing device check. Use /main-health to rehearse our alerts offline. Show what still needs setup. Leave live settings alone.
+
+- `/main-health Read our workflow files and current monitors. Which failures can slip through? Show the owner, duplicate rule and recovery check for each.`
+- `/main-health The branch is green again. Did that run actually execute every job that failed? Check before closing the incident.`
+- `/project-orchestrator Reconcile the handover against open PRs, running owners and deployed revisions. Tell me the next three actions and which need me.`
+
 ## Understand
 
 - `/p3-mode read <thread>. restate the underlying issue in your own words, in plain english.`
