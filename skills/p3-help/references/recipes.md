@@ -4,7 +4,9 @@ Swap in the real paths, skills, and done checks. Informal wording works.
 
 ## Start a project
 
-> /p3-mode Prepare this project for another model. The user should be able to <finish a specific journey>. Read the agreed principles and goals. Flag missing decisions. Map the code with CodeGraph where available. Use /project-verification to record what works, which checks prove it, and who owns the gaps. Use /project-progress to build a local preview. Leave publishing and schedules unchanged.
+> /project-setup
+
+Run it as written, or give it the first journey to check. For example, `/project-setup A field worker can save a note offline and sync it once after reconnecting.`
 
 - `/project-verification verify <promise>. Follow each caller, check the deployed build, and give me the smallest missing proof.`
 - `/project-progress what changed since the last update, and what needs me?`
