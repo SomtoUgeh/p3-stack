@@ -1,6 +1,6 @@
 ---
 name: project-verification
-description: "Turn product goals into a verification plan, check a change, prune duplicate tests, or hand the remaining proof to another model. Use for /project-verification or to set up verification across a project."
+description: "Turn product goals into a verification plan, check a change or hand remaining proof to another model. Use /project-verification to map a user journey to code, checks and independent verdicts."
 disable-model-invocation: true
 ---
 
@@ -26,7 +26,7 @@ Use CodeGraph first when the checkout has a current index. Check `codegraph stat
 
 ## Choose proof
 
-Use the [check recipes](references/checks.md) for the risks present. Reuse working commands and record their exact inputs and expected results.
+Use the [check recipes](references/checks.md) for the risks present. Reuse working commands and record their exact inputs and expected results. For a request to provision checks, hand this map to [verification setup](../setup-verification/SKILL.md) once. For a specific test, [prove it catches the fault](../verify-tests/SKILL.md) before [pruning overlap](../prune-tests/SKILL.md).
 
 | What could go wrong | What to exercise |
 |---|---|

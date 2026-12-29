@@ -10,18 +10,26 @@ State the rule in the user's terms. Generate valid states, boundary values, and 
 
 Use the project's installed Tear version and existing runner. Check `tear test --help` and `tear skill` for the installed syntax. Choose actions around real scheduling points. For example, save a note, lose its reply, retry, and deliver the first reply late. Check both the visible note and the stored count.
 
-With `@anomaly/tear`, adapt these commands to the suite. Record the run budget and scheduling options.
+With [`@anomaly/tear`](https://github.com/anomalyco/tear), adapt these commands to the suite. Record the run budget and scheduling options. On the faulty code, confirm the predicted failure. Use the reported replay token. Shrink only an unshrunk token and confirm the minimal replay fails for the same reason.
 
 ```sh
 tear test "$suite" --schedule random --runs "$runs"
 tear test "$suite" --test "$case" --replay "$token"
 tear test "$suite" --test "$case" --shrink "$token"
 tear test "$suite" --test "$case" --replay "$minimal"
-tear pin "$suite" --test "$case" --replay "$minimal"
+```
+
+For a fixed regression, first replay the same minimal token on the intact code. Verify it exercises the same actions and now passes. With version 0.4.0, give the passing pin a stable ID. A `bug` pin expects a failing replay. Keep that kind for deliberately broken variants.
+
+```sh
+tear test "$suite" --test "$case" --replay "$minimal"
+tear pin "$suite" --test "$case" --replay "$minimal" --kind property --id "$pin_id"
 tear export --pins
 ```
 
-Use the failure token for `token` and the shrunk token for `minimal`. Generate tests only when updating pins. In CI, check the existing exports with `tear export --pins --check` **and run the generated tests** with the configured runner. Run fresh schedules separately. A sample covers the orders tried. A stopped or inconclusive run earns no pass. Without Tear, force the same order with the project's scheduler or controlled callbacks.
+Generate tests only when updating pins. In CI, check the existing exports with `tear export --pins --check` **and run the generated tests** with the configured runner. For Vitest exports using `@anomaly/tear/dst`, load `tearVitestPlugin` from `@anomaly/tear/vitest` in the Vitest configuration used for those files. A missing worker is a harness failure. Verify the generated test itself catches the defect in a disposable copy.
+
+Run fresh schedules separately. A sample covers the orders tried. A stopped or inconclusive run earns no pass. Without Tear, force the same order with the project's scheduler or controlled callbacks.
 
 ## TLA+ and deliberate breaks
 

@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+TRIGGERS = ["push", "schedule", "workflow_dispatch"]
+
 
 def validate(profile):
     fields = {"repository", "branch", "workflows", "status", "releaseMerge", "progress"}
@@ -25,12 +27,18 @@ def validate(profile):
                    for part in branch.split("/"))):
         raise ValueError("expected a branch name")
     files = profile.get("workflows")
-    if not isinstance(files, list) or not files or not all(
+    if not isinstance(files, (dict, list)) or not files or not all(
         isinstance(name, str) and re.fullmatch(r"[\w.-]+\.ya?ml", name) for name in files
     ):
-        raise ValueError("expected a list of workflow filenames ending in .yml or .yaml")
+        raise ValueError("expected workflow filenames ending in .yml or .yaml")
     if len(files) != len(set(files)):
         raise ValueError("duplicate workflow")
+    if isinstance(files, dict):
+        for triggers in files.values():
+            if (not isinstance(triggers, list) or not triggers
+                    or any(event not in TRIGGERS for event in triggers)
+                    or len(triggers) != len(set(triggers))):
+                raise ValueError("give each workflow distinct supported triggers")
     if "releaseMerge" in profile and profile["releaseMerge"] not in files:
         raise ValueError("releaseMerge must name a monitored workflow")
     if not isinstance(profile.get("progress", False), bool):
@@ -47,13 +55,18 @@ def propose(profile):
         "body.action": "completed",
         "body.workflow_run.head_branch": branch,
     }
+    files = profile["workflows"]
+    groups = {"workflow-failure": (files, TRIGGERS)}
+    if isinstance(files, dict):
+        groups = {f"workflow-failure:{name}": ([name], events) for name, events in files.items()}
     routes = {
-        "workflow-failure": {
+        key: {
             **workflow,
-            "body.workflow_run.event": ["push", "schedule", "workflow_dispatch"],
-            "body.workflow_run.path": [f".github/workflows/{file}" for file in profile["workflows"]],
+            "body.workflow_run.event": triggers,
+            "body.workflow_run.path": [f".github/workflows/{file}" for file in paths],
             "body.workflow_run.conclusion": ["failure", "timed_out", "startup_failure"],
         }
+        for key, (paths, triggers) in groups.items()
     }
     if "status" in profile:
         routes["status-failure"] = {
@@ -64,10 +77,11 @@ def propose(profile):
             "body.state": ["error", "failure"],
         }
     if "releaseMerge" in profile:
+        release = profile["releaseMerge"]
         routes["release-check"] = {
             **workflow,
-            "body.workflow_run.event": ["schedule", "workflow_dispatch"],
-            "body.workflow_run.path": ".github/workflows/" + profile["releaseMerge"],
+            "body.workflow_run.event": files[release] if isinstance(files, dict) else ["schedule", "workflow_dispatch"],
+            "body.workflow_run.path": ".github/workflows/" + release,
             "body.workflow_run.conclusion": "success",
         }
     periodic = {"reconcile": "coordinator"}
@@ -116,14 +130,24 @@ def replay(plan, events):
             decisions.append("duplicate")
             continue
         seen.add(ids[0])
-        decisions.append(next((name for name, filters in plan["filters"].items()
-                               if all(matches(event, rule) for rule in filters)), "ignore"))
+        match = next((name for name, filters in plan["filters"].items()
+                      if all(matches(event, rule) for rule in filters)), "ignore")
+        decisions.append(match.partition(":")[0])
     return decisions
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
 
 
 def read(path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("cannot read JSON input") from error
 

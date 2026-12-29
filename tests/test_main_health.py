@@ -61,6 +61,27 @@ class HealthPlanTest(unittest.TestCase):
         self.assertEqual(list(plan["filters"]), ["workflow-failure"])
         self.assertEqual(plan["periodicChecks"], {"reconcile": "coordinator"})
 
+    def test_only_declared_triggers_reach_each_workflow(self):
+        events = []
+        for name, trigger, result in [
+            ("ci.yml", "push", "failure"),
+            ("ci.yml", "schedule", "failure"),
+            ("model-check.yml", "push", "failure"),
+            ("model-check.yml", "schedule", "timed_out"),
+            ("release-merge.yml", "workflow_dispatch", "success"),
+            ("release-merge.yml", "schedule", "success"),
+        ]:
+            delivery = sample("events.json")[0]
+            delivery["headers"]["x-github-delivery"] = str(len(events))
+            delivery["body"]["workflow_run"].update(
+                path=f".github/workflows/{name}", event=trigger, conclusion=result
+            )
+            events.append(delivery)
+        plan = self.invoke(self.profile, events)
+        self.assertEqual(plan["replay"], [
+            "workflow-failure", "ignore", "ignore", "workflow-failure", "ignore", "release-check",
+        ])
+
     def test_unrelated_or_unfinished_events_do_not_page(self):
         events = []
         for field, value in [
@@ -98,6 +119,9 @@ class HealthPlanTest(unittest.TestCase):
         for change in [
             {"repository": "sensitive-example"}, {"branch": ""}, {"progress": "false"},
             {"workflows": []}, {"workflows": ["../outside.yml"]}, {"workflows": ["ci.yml", "ci.yml"]},
+            {"workflows": {"release-merge.yml": []}}, {"workflows": {"release-merge.yml": ["pull_request"]}},
+            {"workflows": {"release-merge.yml": ["push", "push"]}},
+            {"workflows": {"release-merge.yml": ["workflow_dispatch", []]}},
             {"status": None}, {"releaseMerge": "other.yml"}, {"secret": "sensitive-example"},
         ]:
             with self.subTest(field=next(iter(change))):
@@ -106,6 +130,15 @@ class HealthPlanTest(unittest.TestCase):
     def test_bad_delivery_fails_before_printing_partial_results(self):
         for invalid in [[], {}, [self.events[0], {}], [None], [{"body": "sensitive-example"}]]:
             self.invoke(self.profile, invalid, valid=False)
+
+    def test_conflicting_trigger_maps_cannot_overwrite_a_workflow(self):
+        profile = self.directory / "duplicate"
+        profile.write_text('{"repository":"example/book","branch":"main",'
+                           '"workflows":{"ci.yml":["push"],"ci.yml":["schedule"]}}')
+        run = subprocess.run([sys.executable, str(SCRIPT), str(profile)], capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("duplicate JSON field", run.stderr)
+        self.assertEqual(run.stdout, "")
 
 
 if __name__ == "__main__":

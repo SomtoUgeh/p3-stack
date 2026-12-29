@@ -80,11 +80,18 @@ The default answer is `/p3-mode`, which runs most of the others when its steps n
 | Keep a decision log during a run, and review it afterward | [`/show-me-your-work`](../show-me-your-work/SKILL.md) |
 | Pick a model for each role and a reasoning budget | [`/setup-p3`](../setup-p3/SKILL.md) |
 | Set up the whole project, from model choices to goals, checks, owners, recovery and a progress page | [`/project-setup`](../project-setup/SKILL.md) |
+| Connect CodeGraph, properties, Tear, formal checks and mutation testing to CI | [`/setup-verification`](../setup-verification/SKILL.md) |
+| Demonstrate which regression a test catches | [`/verify-tests`](../verify-tests/SKILL.md) |
+| Audit or prune redundant tests without losing a failure case | [`/prune-tests`](../prune-tests/SKILL.md) |
+| Prepare repeatable iOS and Android checks | [`/setup-mobile-verification`](../setup-mobile-verification/SKILL.md) |
+| Establish the coordinator, writers, independent checker and handover | [`/setup-orchestration`](../setup-orchestration/SKILL.md) |
+| Configure and validate branch alerts and repair permissions | [`/setup-main-health`](../setup-main-health/SKILL.md) |
+| Find what is missing, unconnected or untested without changing the project | [`/audit-project-setup`](../audit-project-setup/SKILL.md) |
 | Turn their own working habits into a personal mode skill | [`/automate-me`](../automate-me/SKILL.md) |
 | Turn what a finished task taught into skill edits | [`/reflect`](../reflect/SKILL.md) |
 | Write down the principles this project decides by, so agents settle choices the same way | [`/design-principles`](../design-principles/SKILL.md) |
 | Define how success is measured for the project and each subsystem, or measure it again | [`/project-goals`](../project-goals/SKILL.md) |
-| Map a project with CodeGraph, choose checks for its goals, prune duplicate tests, or hand off unfinished proof | [`/project-verification`](../project-verification/SKILL.md) |
+| Map a project with CodeGraph, choose checks for its goals or hand off unfinished proof | [`/project-verification`](../project-verification/SKILL.md) |
 | See what changed, what works, and what needs them on a local page or a single Claude Artifact | [`/project-progress`](../project-progress/SKILL.md) |
 | Coordinate several owners, pick up a board or hand a project to the next model | [`/project-orchestrator`](../project-orchestrator/SKILL.md) |
 | Rehearse webhook routing, check a missed sign-off or triage a failing default branch | [`/main-health`](../main-health/SKILL.md) |
