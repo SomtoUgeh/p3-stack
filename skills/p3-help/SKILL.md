@@ -79,6 +79,9 @@ The default answer is `/p3-mode`, which runs most of the others when its steps n
 | Pick a model for each role and a reasoning budget | [`/setup-p3`](../setup-p3/SKILL.md) |
 | Turn their own working habits into a personal mode skill | [`/automate-me`](../automate-me/SKILL.md) |
 | Turn what a finished task taught into skill edits | [`/reflect`](../reflect/SKILL.md) |
+| Write down the principles this project decides by, so agents settle choices the same way | [`/design-principles`](../design-principles/SKILL.md) |
+| Define how success is measured for the project and each subsystem, or measure it again | [`/project-goals`](../project-goals/SKILL.md) |
+| Decide whether a new ask or idea is worth doing, checked against those principles and goals with a real test | [`/empirical-research`](../empirical-research/SKILL.md) |
 | Stop agents from repeating the same mistakes in this repo | [`/correct`](../correct/SKILL.md) |
 | Audit agent-facing prose, replace enforceable rules with code and checks, and prune the rest by blinded ablation | [`/no-prose`](../no-prose/SKILL.md) |
 | Build a page whose buttons wake a bot over a webhook | [`/make-bot-ui`](../make-bot-ui/SKILL.md) |
@@ -93,6 +96,8 @@ Close calls:
 - `/interrogate` reviews the diff. `/blast-radius` looks for breakage outside the diff and proves the one fact that makes the change safe.
 - `/recall` rebuilds context across recent threads. `/ketchup` covers only this thread since the user's last message, read-only. `/catch-up` triages an old branch, PR, or MR (`gh` or `glab`) and can drop, modernize, or rework it. Resuming one specific thread, delegated task, or branch is the Session pickup playbook.
 - `/figure-it-out` designs one rigorous run. The Autonomous run playbook drives one task to a finish condition.
+- `/design-principles` holds judgment calls a check can't enforce. `/correct` turns a repeated mistake into a check.
+- `/empirical-research` decides whether to do something. `/figure-it-out` and `/architect` start once the answer is do.
 - `/correct` starts from recurring agent mistakes and encodes fixes. `/no-prose` audits existing docs, rules, and skills top-down and deletes prose that fails blinded ablation.
 
 **Not in p3-stack:** p3-stack has no `/orchestrate` skill. If the slash menu shows `/orchestrate`, another plugin provides it.
