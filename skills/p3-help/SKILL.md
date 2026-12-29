@@ -18,7 +18,9 @@ Infer the need from the message and the conversation. A named situation, such as
 
 Check the state that changes the answer, and mention it only when it does. No `p3-models.md` means `/setup-p3` hasn't run for this user, so every role uses its default model. No `verify-*` skill or other app harness in the project means agents have no scripted way to drive the app; mention `/create-verification-skill` when the question is about proving a change works. No formal verification skill in the project means no property is checked past what tests reach; mention `/create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit. When one exists and the code it covers changed after the commit it records as last in sync, mention `/maintain-formal-verification-skill` if the question touches that code.
 
-When `p3-models.md` is missing and it matters, ask whether the user wants to pick a model for each role and a reasoning budget now. It matters when the user is new, the question is about setup or cost, or the answer depends on which models run. Ask at most once per thread. If the need is also unclear, ask both questions together. Offer two choices:
+For whole-project onboarding, give the user [`/project-setup`](../project-setup/SKILL.md). It handles model selection as part of setup. Skip the separate budget question.
+
+Otherwise, when `p3-models.md` is missing and it matters, ask whether the user wants to pick a model for each role and a reasoning budget now. It matters when the user is new, the question is about setup or cost, or the answer depends on which models run. Ask at most once per thread. If the need is also unclear, ask both questions together. Offer two choices:
 
 - Now: give them `/setup-p3` to type, and answer their question too.
 - Later: answer their question, and add one line saying every role keeps its default model until they run `/setup-p3`.
@@ -26,8 +28,8 @@ When `p3-models.md` is missing and it matters, ask whether the user wants to pic
 ## Get set up
 
 1. Install by cloning the repo and running `./install.sh`. It links every skill into `~/.agents/skills/`, where T3 Code reads skills; `./install.sh --project /path/to/repo` targets a project's `.agents/skills/` instead.
-2. Run [`/setup-p3`](../setup-p3/SKILL.md). It asks for a reasoning budget, maps a model to each role, and writes `p3-models.md`. The file applies to new sessions. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
-3. For a new project, use [the handoff prompt](references/recipes.md#start-a-project) to connect goals, verification, and progress. For a single task, start with `/p3-mode`, a goal, and a check that can pass or fail.
+2. Run [`/project-setup`](../project-setup/SKILL.md) in the checkout. It works without arguments or with [a first journey](references/recipes.md#start-a-project). For model choices and budget alone, [`/setup-p3`](../setup-p3/SKILL.md) writes `p3-models.md` for new sessions.
+3. For a single task, start with `/p3-mode`, a goal, and a check that can pass or fail.
 
 Installing changes nothing until the user invokes a skill. No p3-stack skill loads from the user's words alone. The [README](../../README.md) has the details. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
 
@@ -77,6 +79,7 @@ The default answer is `/p3-mode`, which runs most of the others when its steps n
 | Run a large or cross-cutting change, or one to review after stepping away | [`/figure-it-out`](../figure-it-out/SKILL.md) |
 | Keep a decision log during a run, and review it afterward | [`/show-me-your-work`](../show-me-your-work/SKILL.md) |
 | Pick a model for each role and a reasoning budget | [`/setup-p3`](../setup-p3/SKILL.md) |
+| Set up the whole project, from model choices to goals, checks, owners, recovery and a progress page | [`/project-setup`](../project-setup/SKILL.md) |
 | Turn their own working habits into a personal mode skill | [`/automate-me`](../automate-me/SKILL.md) |
 | Turn what a finished task taught into skill edits | [`/reflect`](../reflect/SKILL.md) |
 | Write down the principles this project decides by, so agents settle choices the same way | [`/design-principles`](../design-principles/SKILL.md) |
