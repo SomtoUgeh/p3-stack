@@ -25,6 +25,9 @@ Swap in the real paths, skills, and done checks. Informal wording works.
 
 ## Design and plan
 
+- `/design-principles draft them from our docs and past decisions. i'll accept or drop each one.`
+- `/project-goals for the whole project and <subsystem>. measure where we are today.`
+- `/empirical-research should we <idea>?`
 - `/p3-mode prototype a few options for <feature>. take screenshots or videos for me to compare.`
 - `/p3-mode we need <feature>. /architect it first, and answer open questions with prototypes. let me review before proceeding.`
 - `/p3-mode write a tutorial for how i would use <new package> first. then /teach me why it beats the current one.`
