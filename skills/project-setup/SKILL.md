@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Run `/project-setup` in the project. No arguments required. An optional sentence can name the user journey to start with. Leave the project ready for another model to pick up from its records alone.
 
-Do the local setup and a rehearsal. For a question or an audit-only request, report findings without writing. Read each linked skill before using it. Follow the project's instructions and the user's grants throughout. On a repeat visit, reconcile the existing records, keep their IDs and fill only the gaps. Never treat a missing integration as a reason to stop unrelated work.
+Do the local setup and a rehearsal. For an audit alone, use [`/audit-project-setup`](../audit-project-setup/SKILL.md) without writing. For a question, report findings. Read each applicable skill before using it. Reuse earlier results across steps and keep existing IDs and owners. Follow the project's instructions and the user's grants. Continue independent work when a step is blocked.
 
 ## Understand the project
 
@@ -21,23 +21,22 @@ Do the local setup and a rehearsal. For a question or an audit-only request, rep
 
 - Use [design principles](../design-principles/SKILL.md) and [project goals](../project-goals/SKILL.md) to record scope, decisions, measures, targets and guardrails. Keep proposals distinct from accepted choices. Link the records once from the project's agent instructions.
 - Use [project verification](../project-verification/SKILL.md) to map each promise to code, a repeatable check, the required environment, evidence and an owner. Turn the gaps into a prioritized plan with dependencies. Include the final connected walkthrough.
-- Choose [checks](../project-verification/references/checks.md) by risk. Cover unit, integration, contract and end-to-end behavior, properties, Tear event order and replay, TLA+ or TLA-ts invariants, deliberate breaks and test pruning where relevant. Check reliability, performance, CI and required reviews including DeepSec where used. Record browser, iOS, Android and physical-device results separately.
-- Reuse working harnesses. Where needed, [create](../create-verification-skill/SKILL.md) or [maintain](../maintain-verification-skill/SKILL.md) the app checks and [create](../create-formal-verification-skill/SKILL.md) or [maintain](../maintain-formal-verification-skill/SKILL.md) formal checks. Use [statechart](../statechart/SKILL.md) to explain a model when useful. Record an unavailable check as open.
+- Use [`/setup-verification`](../setup-verification/SKILL.md) to connect applicable checks to the real runner and CI. Include CodeGraph, properties, Tear event order, TLA+ or TLA-ts, mutation tests, performance and required reviews such as DeepSec where relevant.
+- Use [`/verify-tests`](../verify-tests/SKILL.md) on a representative regression. Use [`/prune-tests`](../prune-tests/SKILL.md) in audit mode to identify overlap. Setup alone never removes tests.
+- For native targets, use [`/setup-mobile-verification`](../setup-mobile-verification/SKILL.md). Record browser, iOS, Android and physical-device results separately. Explain exclusions. Keep unavailable checks open.
 
 ## Set up ownership and recovery
 
-1. Use [project orchestrator](../project-orchestrator/SKILL.md) to establish the charter, board, decision trail and handover. Identify the coordinator, one writer per job, an independent checker, a main-health owner and one progress publisher. Include capacity, shared resources, review and escalation rules. Prepare self-contained briefs. For authorized T3 work, use the [thread and worktree rules](../p3-mode/references/orchestration.md). Reuse active owners.
-2. Use [main health](../main-health/SKILL.md) to inventory CI, sign-off, release, deployment, webhooks and missed-event recovery. Assign [PR watches](../babysit-pr/SKILL.md) to their owners. Define duplicate handling, retry limits, stale work and the exact recovery evidence. Keep one repair active at a time. A later green run that skipped a failed job leaves it open.
+1. Use [`/setup-orchestration`](../setup-orchestration/SKILL.md) to establish the charter, board, decision trail, owner briefs and handover. Separate implementation from independent acceptance.
+2. Use [`/setup-main-health`](../setup-main-health/SKILL.md) to prepare and test the branch monitoring and repair rules. Reuse the health owner and any existing bindings.
 3. Use [project progress](../project-progress/SKILL.md) to build a local preview from the project's records. Show changes, blockers, decisions and next actions. The renderer counts accepted jobs and verified promises and shows the final walkthrough. Report merges separately from the delivery history. If evidence is insufficient, name the gap and preserve the last good page. For authorized publication, keep one Claude Artifact and confirm the saved version and audience.
 
 Setup alone leaves live threads, webhooks, schedules, automatic repairs, pushes, merges, publication and deployment unchanged. Apply only actions the user authorized and the runtime permits. Distinguish proposed settings, saved configuration and behavior seen in a real run.
 
 ## Prove the handover
 
-Use a disposable copy for the rehearsal. Keep synthetic results out of the project's evidence.
+Use one disposable rehearsal across these skills. Keep simulated results out of real evidence. Check that a merged job with missing proof stays open on both the board and page. Confirm repeated and missed alerts lead to one incident.
 
-- Run one suitable check. Demonstrate a regression it catches where safe. Simulate a merged job with missing proof. Check that the job stays open, the board names the next owner and the page agrees.
-- Rehearse a failure and repeat its delivery using the [event guide](../main-health/references/events.md). The offline planner only selects events. Separately withhold the alert and reconcile the same failed run against the board. Both paths should lead to one incident with a named owner. Verify live delivery separately.
-- Leave one starting point linking the decisions, setup commands, verification record, work owners, health procedures, progress and next actions. Keep private operational details outside the checkout. When available and authorized, have a fresh model use only those records to find the next job, check and stop condition. Otherwise mark that handoff unverified.
+Leave one starting point linking decisions, commands, verification, ownership, recovery, progress and next actions. Keep private operational details outside the checkout. Finish with [`/audit-project-setup`](../audit-project-setup/SKILL.md) against the original request. Where available and authorized, have a fresh model recover the next job, check and stop condition from the records alone. Otherwise mark independent handover unverified.
 
 **Reply:** link the starting point and progress page if available. State what is ready, what was rehearsed, what still needs activation or evidence and which decisions need the user. Recommend the next action and its owner.

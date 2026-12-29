@@ -27,6 +27,20 @@ Use a checkout or unpacked copy of this fork. Run the installer from its root.
 2. Use `/p3-mode` whenever you want rigorous work. It reads the request, picks a playbook, and runs the other skills as the steps need them.
 3. Stuck or unsure which skill fits? Ask `/p3-help`.
 
+## Run one part of setup
+
+`/project-setup` routes to these skills as needed. Run one directly to revisit that part of a project.
+
+| Command | What it checks or sets up |
+|---|---|
+| [`/setup-verification`](skills/setup-verification/SKILL.md) | CodeGraph, properties, Tear event order, TLA+, TLA-ts, mutation tests and CI |
+| [`/verify-tests`](skills/verify-tests/SKILL.md) | Whether a specific assertion catches the intended regression |
+| [`/prune-tests`](skills/prune-tests/SKILL.md) | Which tests overlap and what protection survives removal. Setup only audits. |
+| [`/setup-mobile-verification`](skills/setup-mobile-verification/SKILL.md) | Reproducible iOS and Android checks with separate device evidence |
+| [`/setup-orchestration`](skills/setup-orchestration/SKILL.md) | Coordinating, writing, validating and handing over work across sessions |
+| [`/setup-main-health`](skills/setup-main-health/SKILL.md) | Branch alerts, missed events, recovery and repair permissions |
+| [`/audit-project-setup`](skills/audit-project-setup/SKILL.md) | A read-only check of what is present, connected and exercised |
+
 ## Hand a project to another model
 
 Give the model the checkout and run `/project-setup`. You can [name the first journey](skills/p3-help/references/recipes.md#start-a-project) or let it use the project's records. A repeat run preserves the existing decisions, IDs and owners.
@@ -62,6 +76,8 @@ Installation grants no authority to open PRs, merge, publish, schedule work or d
 
 ## Skills
 
+The [seven setup commands](#run-one-part-of-setup) are included alongside the following skills.
+
 architect, arena, automate-me, babysit-pr, benchmark-checklist, blast-radius, bro, catch-up, correct, create-formal-verification-skill, create-verification-skill, design-principles, empirical-research, figure-it-out, how, in-your-own-words, interrogate, ketchup, ketchup-video, main-health, maintain-formal-verification-skill, maintain-verification-skill, make-bot-ui, no-comments, no-prose, p3-help, project-goals, project-orchestrator, project-progress, project-setup, project-verification, recall, reflect, reframe, setup-p3, sharpen, show-me-your-work, statechart, swarm, tdd, teach, technical-writing, typescript-best-practices, unslop, why.
 
 GitHub (`gh`) and GitLab (`glab`, including self-hosted hosts via `GITLAB_HOST` and nested subgroups) are first-class in `catch-up`, `babysit-pr`, and the Babysit and Autopilot-full playbooks. `catch-up`'s `scripts/triage-branch` and `babysit-pr`'s `scripts/pr-wait` are Python 3 stdlib-only, read-only or event-streaming, and run directly from the skill folder when on disk or through `dir=$(skill-fetch <skill>)`.
@@ -80,5 +96,5 @@ p3-stack adapts [pstack](https://github.com/cursor/plugins/tree/main/pstack) by 
 
 - pstack: synced through `cursor/plugins` commit `aa9d1df` (2026-12-04). Port newer `pstack/` changes from there.
 - `design-principles`, `project-goals`, and `empirical-research` are written here, not ported. The idea is from [a post by poteto](https://x.com/poteto/status/2137630422595231887). If pstack publishes its own, compare them before you port.
-- `project-setup`, `project-verification`, `project-progress`, `project-orchestrator` and `main-health` are written here. Their examples use fictional data.
+- `project-setup`, its seven setup commands, `project-verification`, `project-progress`, `project-orchestrator` and `main-health` are written here. Their examples use fictional data.
 - p3-stack: this repo forks `uzairansaruzi/p3-stack`, kept as the `upstream` remote. Merge its new commits into `main` by PR.

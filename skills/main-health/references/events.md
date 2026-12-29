@@ -8,11 +8,13 @@ Set `skill` to the installed `main-health` directory. From any directory, run th
 uv run python "$skill/scripts/plan.py" "$skill/assets/profile.json" --events "$skill/assets/events.json"
 ```
 
-Expect a read-only proposal with three webhook routes and two periodic checks. The replay should identify a workflow failure, a duplicate, an ignored branch, a failed status and a release check. It tests selection only. It cannot verify delivery, signatures, scheduler behavior or a repair.
+Expect a read-only proposal with three workflow failure filters, one status filter, one release filter and two periodic checks. The replay should identify a workflow failure, a duplicate, an ignored branch, a failed status and a release check. It tests selection only. It cannot verify delivery, signatures, scheduler behavior or a repair.
 
-For a real setup, replace the profile with a private JSON file. Use the exact GitHub repository, default branch and workflow filenames under `.github/workflows/`. Include only workflows that run on a push, schedule or manual dispatch to that branch. Use `status` for one commit status context and `releaseMerge` for an included workflow that can merge a release. Omit either when absent. Set `progress` only for an ongoing page. Other events, check runs and providers need their own verified mapping.
+For a real setup, replace the profile with a private JSON file. Use the exact GitHub repository, default branch and workflow filenames under `.github/workflows/`. Map each filename to its actual triggers on that branch. The supported names are `push`, `schedule` and `workflow_dispatch`. Check each positive case and a disallowed trigger for the same path. Older filename lists match all three triggers for failures and schedule or manual dispatch for release success. Convert them to the map before connecting a receiver.
 
-Run without `--events` to print the proposed filters. For a replay, use only synthetic header and body fields in the sample shape. Exit 0 means the plan parsed. Inspect each decision. Invalid input exits nonzero. The script makes no network requests and writes no files.
+Use `status` for one commit status context and `releaseMerge` for an included workflow that can merge a release. Omit either when absent. Set `progress` only for an ongoing page. Other events, check runs and providers need their own verified mapping.
+
+Run without `--events` to print the proposed filters. For a replay, use only synthetic header and body fields in the sample shape. A filter named `workflow-failure:ci.yml` returns the decision `workflow-failure`. Exit 0 means the plan parsed. Inspect each decision. Invalid input exits nonzero. The script makes no network requests and writes no files.
 
 ## Map the owners
 

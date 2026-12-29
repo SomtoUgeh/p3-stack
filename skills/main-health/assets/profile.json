@@ -1,7 +1,11 @@
 {
   "repository": "example/booking",
   "branch": "main",
-  "workflows": ["ci.yml", "model-check.yml", "release-merge.yml"],
+  "workflows": {
+    "ci.yml": ["push"],
+    "model-check.yml": ["schedule", "workflow_dispatch"],
+    "release-merge.yml": ["schedule"]
+  },
   "status": "signoff/project",
   "releaseMerge": "release-merge.yml",
   "progress": true

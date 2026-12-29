@@ -8,11 +8,19 @@ Swap in the real paths, skills, and done checks. Informal wording works.
 
 Run it as written, or give it the first journey to check. For example, `/project-setup A field worker can save a note offline and sync it once after reconnecting.`
 
+- `/audit-project-setup What still needs to be connected or exercised? Leave the project unchanged.`
+- `/setup-verification Check the retry path, including a late reply. Wire the fastest regression into CI.`
+- `/verify-tests Show that our retry test catches a duplicate write.`
+- `/prune-tests Audit the retry tests. Identify distinct risks and keep all files unchanged.`
+- `/setup-mobile-verification Check the same retry after restarting on iOS and Android.`
 - `/project-verification verify <promise>. Follow each caller, check the deployed build, and give me the smallest missing proof.`
 - `/project-progress what changed since the last update, and what needs me?`
 - `/project-progress update our existing private Claude Artifact at <link> from the checked results. Keep the same link and access.`
 
 ## Coordinate a project
+
+- `/setup-orchestration Prepare ownership and rehearse a handover. Reuse existing threads.`
+- `/setup-main-health Map our actual default-branch failures and exercise duplicate and missed alerts offline.`
 
 > /project-orchestrator Prepare this project for several owners. Use the existing goals and verification records. Draft the charter, board and handover. Walk one job through merge with a missing device check. Use /main-health to rehearse our alerts offline. Show what still needs setup. Leave live settings alone.
 
