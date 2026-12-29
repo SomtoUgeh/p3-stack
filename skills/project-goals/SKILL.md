@@ -27,6 +27,7 @@ Start with the whole project: who it is for, and what changes for them when it w
 
 - Measure the outcome, not the work. Merged PRs and test counts are work.
 - Drop a measure when no value of it would change a decision.
+- Search every document for the newest reading before you write `Now`. An older one often stays behind in a roadmap or plan.
 - Run the reading before you write `Now`, against real data when you have read access. If all you have is a sample, name it in `Now`. If you couldn't run it, write `not measured` and what is missing. Never estimate it.
 - Write a target only from a source. If you suggest one, mark it `(proposed)`.
 
