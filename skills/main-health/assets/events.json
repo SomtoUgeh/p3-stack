@@ -1,0 +1,27 @@
+[
+  {
+    "headers": {"x-github-event": "workflow_run", "x-github-delivery": "one"},
+    "body": {"repository": {"full_name": "example/booking"}, "action": "completed",
+      "workflow_run": {"head_branch": "main", "event": "push", "path": ".github/workflows/ci.yml", "conclusion": "failure"}}
+  },
+  {
+    "headers": {"x-github-event": "workflow_run", "x-github-delivery": "one"},
+    "body": {"repository": {"full_name": "example/booking"}, "action": "completed",
+      "workflow_run": {"head_branch": "main", "event": "push", "path": ".github/workflows/ci.yml", "conclusion": "failure"}}
+  },
+  {
+    "headers": {"x-github-event": "workflow_run", "x-github-delivery": "two"},
+    "body": {"repository": {"full_name": "example/booking"}, "action": "completed",
+      "workflow_run": {"head_branch": "topic", "event": "push", "path": ".github/workflows/ci.yml", "conclusion": "failure"}}
+  },
+  {
+    "headers": {"x-github-event": "status", "x-github-delivery": "three"},
+    "body": {"repository": {"full_name": "example/booking"}, "branches": [{"name": "main"}],
+      "state": "error", "context": "signoff/project"}
+  },
+  {
+    "headers": {"x-github-event": "workflow_run", "x-github-delivery": "four"},
+    "body": {"repository": {"full_name": "example/booking"}, "action": "completed",
+      "workflow_run": {"head_branch": "main", "event": "schedule", "path": ".github/workflows/release-merge.yml", "conclusion": "success"}}
+  }
+]

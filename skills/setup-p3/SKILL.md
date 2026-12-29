@@ -71,6 +71,8 @@ Tell the user the file was written, where, and that it applies to new sessions. 
 
 For a project setup, check whether CodeGraph covers this checkout. Report the [lookup method](../project-verification/SKILL.md#trace-the-change) and any stale index. Leave indexing to the user unless requested. Point to [project verification](../project-verification/SKILL.md) for a handoff and [project progress](../project-progress/SKILL.md) for a product page.
 
+For ongoing work across sessions, use [project orchestrator](../project-orchestrator/SKILL.md) to prepare the charter and ownership records. Inventory existing monitors with [main health](../main-health/SKILL.md) and rehearse the event plan offline. Model selection alone leaves these settings unchanged.
+
 ### 7. Offer a verification skill (optional)
 
 Check whether the project has a way to drive the real app for proof (a `verify-*` skill, or an existing harness). If not, offer once: "want a project-local verification skill, so agents can drive the app the way a user does and prove changes work? I can generate one with /create-verification-skill." On yes, invoke `/create-verification-skill`. On no, move on without pushing.

@@ -83,6 +83,8 @@ The default answer is `/p3-mode`, which runs most of the others when its steps n
 | Define how success is measured for the project and each subsystem, or measure it again | [`/project-goals`](../project-goals/SKILL.md) |
 | Map a project with CodeGraph, choose checks for its goals, prune duplicate tests, or hand off unfinished proof | [`/project-verification`](../project-verification/SKILL.md) |
 | See what changed, what works, and what needs them on a local page or a single Claude Artifact | [`/project-progress`](../project-progress/SKILL.md) |
+| Coordinate several owners, pick up a board or hand a project to the next model | [`/project-orchestrator`](../project-orchestrator/SKILL.md) |
+| Rehearse webhook routing, check a missed sign-off or triage a failing default branch | [`/main-health`](../main-health/SKILL.md) |
 | Decide whether a new ask or idea is worth doing, checked against those principles and goals with a real test | [`/empirical-research`](../empirical-research/SKILL.md) |
 | Stop agents from repeating the same mistakes in this repo | [`/correct`](../correct/SKILL.md) |
 | Audit agent-facing prose, replace enforceable rules with code and checks, and prune the rest by blinded ablation | [`/no-prose`](../no-prose/SKILL.md) |

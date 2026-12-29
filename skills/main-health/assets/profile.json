@@ -1,0 +1,8 @@
+{
+  "repository": "example/booking",
+  "branch": "main",
+  "workflows": ["ci.yml", "model-check.yml", "release-merge.yml"],
+  "status": "signoff/project",
+  "releaseMerge": "release-merge.yml",
+  "progress": true
+}
