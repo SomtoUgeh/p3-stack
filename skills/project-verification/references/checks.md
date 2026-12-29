@@ -45,7 +45,7 @@ Name the failure and surviving test before removing a duplicate. In a disposable
 
 ## Clients and services
 
-Follow the real action through the request, write, queued work, and next read. Check the visible result and durable effect. Try a refusal and a retry where relevant. A declared event or sender only proves wiring. For delivery, reconcile the source inventory with events from the intended build and real user steps. Separate test traffic and missing observations.
+Follow the real action through the request, write, queued work, and next read. Check the visible result and durable effect. Try a refusal and a retry where relevant. A declared event or sender only proves wiring. [Match arrivals](../../audit-project-setup/references/receipts.md#events) by app, event, build, actual source and isolated run. Prove a wrong build or local sender with the same stage label cannot fill a hosted gap. Check that the query output feeds the checker without silently dropping these fields.
 
 For mobile, give iOS and Android separate results. Record the app build, OS, device profile, and whether each run used a simulator, emulator, or physical phone. Test a fresh launch, interruption, offline restart, reconnect, and navigation back where relevant. Preserve existing signed-in sessions.
 

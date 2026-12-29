@@ -27,11 +27,12 @@ Map each class to the project's explicit grants for retry, edit, open PR, push, 
 | Exercise | Required result |
 |---|---|
 | Matching failure, duplicate delivery, then a different delivery of the same failure | One owner and incident. A fresh attempt is evaluated separately. |
+| Transport accepted, handler never ran | Direct handling stays unverified. The backstop finds the missing decision once. |
 | Other repository, branch, workflow or status context | No action |
 | Missing alert or restart | Reconcile from the forge and recover the same incident without a second repair |
 | Green rerun missing a failed leg, then a full pass | Remain open until the missing leg passes and required sign-offs are confirmed |
 | Paused owner or expired event | Preserve the hold, inspect actual state and escalate stale work |
 
-The planner tests filters and delivery IDs only. Rehearse the rest separately against the incident record. For an authorized installation follow [configuration and rollback](../main-health/references/events.md#hand-off-a-proposed-configuration). Reuse matching bindings. Compare both saved ends and verify a genuine or disposable delivery reaches exactly its intended recipient. A ping alone leaves routing unverified. Keep private endpoints and event contents out of the report.
+The planner tests filters and delivery IDs only. Rehearse the rest separately against the incident record. For an authorized installation follow [configuration and rollback](../main-health/references/events.md#hand-off-a-proposed-configuration). Reuse matching bindings. Compare both saved ends. [Match eligible occurrences to receipts](../audit-project-setup/references/receipts.md#alerts) for each route. Without a qualifying event, report the window as unexercised. Keep private endpoints and event contents out of the report.
 
 Return each route's proposed, saved, rehearsed and observed state, last successful [reconciliation](../main-health/references/events.md#missed-events), manual fallback and owner. Never break the default branch to test monitoring.
