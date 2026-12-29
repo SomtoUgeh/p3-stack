@@ -63,6 +63,8 @@ If a deployment stopped before writing a receipt, check the running version befo
 
 ## Missed events
 
+Reconcile eligible occurrences since the last confirmed check, including failed attempts later retried. Correlate delivery IDs with the intended owner's decision using [receipt checks](../../audit-project-setup/references/receipts.md#alerts). A successful HTTP answer can still precede a missed wake. Report a route with no eligible occurrence as unexercised. Keep backstop recovery distinct from direct handling.
+
 Compare the latest completed run of **each** monitored workflow and its required jobs with the latest status on the current revision. Check the expected deployment and its actual revision separately. Include missing, stale and never-run signals. Route gaps through the same incident owner and duplicate check. Check the last successful reconciliation itself.
 
 A 30-minute reconciliation and an hourly page refresh are examples. Use the project's budget, stop condition and existing watchers. If no scheduler is available, run this check at handoff and before release. On a quiet pass, leave the user alone. When the agreed work is complete, confirm the last page update and retire only temporary duties. Ongoing branch health has its own lifetime.

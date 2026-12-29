@@ -80,8 +80,17 @@ def load(path):
     for promise in data["promises"]:
         validate(promise, CHECKS, reading)
         require(promise, "goal")
-        if "now" in promise or "target" in promise:
-            require(promise, "now", "target")
+        if "target" in promise or "now" in promise:
+            require(promise, "target")
+            if "now" in promise or promise["state"] == "verified":
+                require(promise, "now")
+        if "measured_at" in promise:
+            require(promise, "now", "measured_at")
+            measured = instant(promise["measured_at"])
+            if measured > reading:
+                raise ValueError("measurement is newer than the snapshot")
+            if promise["state"] == "verified" and measured > instant(promise["checked_at"]):
+                raise ValueError("measurement is newer than the verdict")
     promises = {p["id"] for p in data["promises"]}
     for job in data["jobs"]:
         validate(job, JOBS, reading)
@@ -132,7 +141,7 @@ def changes(data, previous):
                 change = f"{label(prior)} → {label(row)}"
             elif prior.get("target") != row.get("target"):
                 change = "Target changed"
-            elif prior.get("now") != row.get("now"):
+            elif prior.get("now") != row.get("now") or prior.get("measured_at") != row.get("measured_at"):
                 change = "Reading changed"
             else:
                 change = "Updated"
@@ -162,10 +171,17 @@ def note(row):
 
 def detail(promise, jobs):
     linked = [job for job in jobs if promise["id"] in job["promises"]]
-    tasks = "".join(f'<li>{escape(j["title"])} {badge(j)}<small>{note(j)}</small></li>' for j in linked)
+    tasks = "".join(
+        f'<li>{escape(j["id"])} · {escape(j["title"])} {badge(j)}<small>{note(j)}</small></li>'
+        for j in linked
+    )
     reading = ""
-    if "now" in promise:
-        reading = f'<small>Now <b>{escape(promise["now"])}</b> · Target {escape(promise["target"])}</small>'
+    if "target" in promise:
+        now = "Not measured"
+        if "now" in promise:
+            date = stamp(promise["measured_at"]) if "measured_at" in promise else "Date unknown"
+            now = f'Now <b>{escape(promise["now"])}</b> · {date}'
+        reading = f'<small>{now} · Target {escape(promise["target"])}</small>'
     task_list = f"<ul>{tasks}</ul>" if tasks else ""
     return (
         f'<details><summary><span><small>{escape(promise["goal"])} · {escape(promise["id"])}</small>'

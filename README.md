@@ -39,7 +39,7 @@ Use a checkout or unpacked copy of this fork. Run the installer from its root.
 | [`/setup-mobile-verification`](skills/setup-mobile-verification/SKILL.md) | Reproducible iOS and Android checks with separate device evidence |
 | [`/setup-orchestration`](skills/setup-orchestration/SKILL.md) | Coordinating, writing, validating and handing over work across sessions |
 | [`/setup-main-health`](skills/setup-main-health/SKILL.md) | Branch alerts, missed events, recovery and repair permissions |
-| [`/audit-project-setup`](skills/audit-project-setup/SKILL.md) | A read-only check of what is present, connected and exercised |
+| [`/audit-project-setup`](skills/audit-project-setup/SKILL.md) | Read-only checks of handover, false completion, verification coverage, device proof and [event and alert receipts](skills/audit-project-setup/references/receipts.md) |
 
 ## Hand a project to another model
 

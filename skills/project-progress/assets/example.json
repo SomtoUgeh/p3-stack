@@ -25,6 +25,7 @@
       "title": "Delivery time to the second phone",
       "state": "open",
       "now": "8 seconds in the lab",
+      "measured_at": "2026-03-19T12:45:00Z",
       "target": "5 seconds or less",
       "owner": "Sync team",
       "next": "Measure delivery again on a slow connection."

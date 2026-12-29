@@ -59,11 +59,13 @@ Return the job ID, PR, head, review source, checks, merged revision if any, rece
 ```md
 # Resume <project> as of <UTC>
 
-Read <charter>, <board>, <trail since last checkpoint> and <independent verdicts>.
+Read <charter>, <board>, <accepted goals>, <plan>, <trail since last checkpoint> and <independent verdicts>.
 Current default branch <revision>. Environment <revision and proof>. Discrepancies <open job IDs>.
 Active writers and locks <IDs and last observed effects>. Pending decisions <IDs>.
 Active triggers <task IDs, owners, last confirmed results and stop conditions>. Outstanding failures <keys>.
-Next three actions in order <owner, action, evidence>. Decisions the next model cannot infer <source links>.
+Next eligible job <ID and owner>. From <directory>, run <command>. Expect <result and evidence>.
+Stop for <hold or approval>. Resume when <who confirms what>. Pending decisions <source links>.
+Next two actions in order <owner, action, evidence>.
 ```
 
-Before relinquishing control, reconcile late messages and visible work with the incoming owner. Keep one coordinator writing. Preserve the old trail.
+Link this start point once from the project's agent instructions using a portable path or authorized tracker lookup. Resolve it from the incoming owner's environment. Mark old snapshots as superseded and point back here. Reconcile late messages, current holds and actual revisions with the incoming owner. Keep one coordinator writing. Preserve the old trail.

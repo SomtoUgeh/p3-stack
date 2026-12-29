@@ -13,7 +13,7 @@ Read the project instructions, supported apps and platforms, existing device scr
 1. Follow one [accepted journey](../project-verification/SKILL.md). Give each requested app and platform its own row. Identify build type, source revision, app identifier, backend and version, OS, device class, prerequisites, owner and required proof. Keep simulator, emulator and physical-device results separate.
 2. Resolve a host and an available target for each row. Use the project's pinned toolchain and build, install and test commands. Check prerequisites, signing needs, fixture isolation, network reachability from the device and any development server or port mapping. Record the exact working directories and commands. Keep credentials in the approved store.
 3. Reuse or [maintain](../maintain-verification-skill/SKILL.md) a project harness. [Create one](../create-verification-skill/SKILL.md) when needed. Make setup and cleanup repeatable with a disposable account, unique fixture and a reserved device. Preserve existing installs, signed-in sessions and other owners' data. Never reset shared devices. If the only available target is in use, mark that row blocked and continue the others.
-4. Build and install within scope. Check the running app's identity, build and environment after launch. A successful build, a recording from another build or a browser run cannot establish native behavior.
+4. Build and install within scope. Record build, distribution, install and exercised behavior separately. After launch read the app identity, build, runtime, active update and backend. Match those to the intended release. A tester invitation, store receipt, previous build or browser run cannot establish native behavior.
 
 ## Exercise the app
 

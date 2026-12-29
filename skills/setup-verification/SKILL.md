@@ -31,7 +31,7 @@ For a new project with no runnable path, record the first executable milestone a
 ## Connect the gates
 
 - Give each check an exact working directory, prerequisites, command, fixtures, expected failure, cleanup, cost and owner. Keep fast regression cases on the change path. Place expensive searches where project policy requires. Preserve required reviews, DeepSec and post-merge checks when present.
-- Wire the relevant paths into the project's usual check and CI configuration within scope. Exercise selection for a covered file, a shared dependency, a test or model change and an unrelated edit. Check the expanded matrix. In a disposable copy prove a failed check propagates a nonzero result and a missing required job cannot count as passed.
+- Wire the relevant paths into the project's usual check and CI configuration within scope. Exercise selection for a covered file, a shared dependency, a test or model change and an unrelated edit. Compare the selected areas and matrix legs across local, PR, post-merge and scheduled runs. Identify high-risk retry paths outside the exercised Tear suites. In a disposable copy prove a failed check propagates a nonzero result and a missing required job cannot count as passed.
 - Reconcile covered files with the actual dependencies. Refresh fingerprints only through the project's passing recorder. Keep deliberate faults out of the shipped diff. Report local execution, CI execution and enforced merge requirements separately. Only a read-back of the actual rules and runs establishes enforcement.
 
 Return the changed commands and files, actual results and revisions, gaps and next owner. Hand the evidence to [project verification](../project-verification/SKILL.md#record-the-verdict).

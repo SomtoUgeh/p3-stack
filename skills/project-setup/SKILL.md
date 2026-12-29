@@ -35,8 +35,8 @@ Setup alone leaves live threads, webhooks, schedules, automatic repairs, pushes,
 
 ## Prove the handover
 
-Use one disposable rehearsal across these skills. Keep simulated results out of real evidence. Check that a merged job with missing proof stays open on both the board and page. Confirm repeated and missed alerts lead to one incident.
+Use one disposable rehearsal across these skills. Keep simulated results out of real evidence. [Challenge the project's progress counter](../project-progress/SKILL.md#challenge-the-counter) with a blocked promise and pending walk. Check that a merged job with missing proof stays open. Rehearse a delivery accepted without an owner action and prove the backstop finds it once.
 
-Leave one starting point linking decisions, commands, verification, ownership, recovery, progress and next actions. Keep private operational details outside the checkout. Finish with [`/audit-project-setup`](../audit-project-setup/SKILL.md) against the original request. Where available and authorized, have a fresh model recover the next job, check and stop condition from the records alone. Otherwise mark independent handover unverified.
+Link one starting point from the project's agent instructions. Include decisions, commands, verification, ownership, recovery, progress and next actions. Keep private operational details outside the checkout. Finish with [`/audit-project-setup`](../audit-project-setup/SKILL.md) against the original request, including the [fresh handover](../audit-project-setup/SKILL.md#try-a-fresh-handover).
 
 **Reply:** link the starting point and progress page if available. State what is ready, what was rehearsed, what still needs activation or evidence and which decisions need the user. Recommend the next action and its owner.
