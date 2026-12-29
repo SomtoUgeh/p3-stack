@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$project · Progress</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: var(--foreground, light-dark(#202c39, #edf2f6));
+  --paper: var(--background, light-dark(#fff, #161a1f));
+  --subtle: color-mix(in srgb, var(--ink) 70%, var(--paper));
+  --rule: color-mix(in srgb, var(--ink) 16%, var(--paper));
+  --blue: var(--chart-1, light-dark(#3561b3, #9fbaff));
+  --green: var(--success, light-dark(#107458, #61d5b3));
+  --amber: var(--warning, light-dark(#ac6104, #ffbf5b));
+  --curve: var(--radius, 12px);
+}
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  color: var(--ink);
+  font: 15px/1.5 var(--font-sans, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+main { margin: 0 auto; max-width: 760px }
+h1, h2, p, ul { margin: 0 }
+h1 { font-size: 24px; letter-spacing: -.03em }
+h2 { font-size: 15px; font-weight: 630 }
+header, summary { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px }
+header { flex-wrap: wrap }
+small, .quiet, time, details p { color: var(--subtle); font-size: 13px }
+small { display: block; font-weight: 450 }
+header + p { max-width: 63ch; margin-top: 5px }
+.metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 21px 0 }
+.metrics div { --tone: var(--green); min-width: 0 }
+.metrics div + div { --tone: var(--blue) }
+.metrics p { color: var(--subtle); margin: 2px 0 7px }
+.metrics strong { color: var(--ink); font-size: 30px; letter-spacing: -.05em; line-height: 1.2 }
+progress { display: block; appearance: none; width: 100%; height: 8px; border: 0; background: var(--rule); border-radius: 6px; overflow: hidden }
+progress::-webkit-progress-bar { background: transparent }
+progress::-webkit-progress-value { background: var(--tone) }
+progress::-moz-progress-bar { background: var(--tone) }
+aside { padding: 16px; border-radius: var(--curve); background: color-mix(in srgb, var(--amber) 11%, var(--paper)) }
+aside p + p { margin-top: 6px }
+section { margin-top: 20px }
+ul { padding: 0; list-style: none }
+li { font-size: 14px; padding-top: 8px }
+li b { color: var(--subtle); font-size: 13px; font-weight: 550; margin-left: 4px }
+details { border-top: 1px solid var(--rule) }
+details:first-of-type { margin-top: 9px }
+summary { padding: 13px 0; cursor: pointer; font-weight: 550; list-style: none }
+summary::-webkit-details-marker { display: none }
+summary::after { content: "+"; color: var(--subtle); font-size: 19px; font-weight: 450 }
+details[open] summary::after { content: "−" }
+summary span:first-child { flex: 1 }
+summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+details[open] { padding-bottom: 16px }
+details ul { margin-top: 10px; padding-left: 14px; border-left: 2px solid var(--rule) }
+details li:first-child { padding-top: 0 }
+.badge {
+  --tone: var(--subtle);
+  display: inline-block;
+  color: color-mix(in srgb, var(--tone) 55%, var(--ink));
+  background: color-mix(in srgb, var(--tone) 11%, var(--paper));
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 570;
+}
+.verified, .accepted { --tone: var(--green) }
+.active, .merged { --tone: var(--blue) }
+.needs-you, .returned, .stale, .blocked { --tone: var(--amber) }
+main > details:first-of-type { margin: 0 0 9px }
+@media (max-width: 480px) {
+  .metrics { gap: 16px }
+  .metrics h2 { font-size: 13px }
+  summary { gap: 8px; font-size: 14px }
+}
+</style>
+</head>
+<body>
+<main>
+<header><h1>$project</h1><time>As of $updated</time></header>
+<p><b>Goal</b> · $purpose</p>
+<div class="metrics">$promises$jobs</div>
+<details>
+<summary><span>Final walkthrough</span>$walk_state</summary>
+<p>$walk_title</p>
+<p>$walk_note</p>
+</details>
+$attention
+$changes
+<section>
+<h2>Product promises</h2>
+$details
+</section>
+</main>
+</body>
+</html>

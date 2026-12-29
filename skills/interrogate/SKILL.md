@@ -14,6 +14,8 @@ The scope is what the user names. Otherwise it is the branch diff from its merge
 
 ## Fan out
 
+Include the [CodeGraph instructions](../project-verification/SKILL.md#trace-the-change) in each brief. Trace the changed paths in the reviewer's checkout. A graph result can suggest a case to run. It cannot establish a finding.
+
 Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Read the `interrogate reviewers` line in `p3-models.md` in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Each adversary may run commands and write in its own worktree, so its brief is not read-only. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:
 
 > Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.

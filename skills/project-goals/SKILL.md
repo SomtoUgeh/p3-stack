@@ -10,10 +10,10 @@ Keep the goals in `docs/GOALS.md`, or in the file the project already uses for t
 
 ## Write them
 
-Start with the whole project: who it is for, and what changes for them when it works. Then take each subsystem whose failure would stop that, and say which project goal it serves.
+Start with the whole project. Describe who uses it and the journey they can complete when it works. Give each goal a stable ID. For each subsystem whose failure would stop the journey, say which project goal it serves.
 
 ```markdown
-## <project or subsystem>: <the outcome, in the user's terms>
+## <ID> <project or subsystem>: <the outcome, in the user's terms>
 
 - Status: proposed <date>
 - Measure: <one number or one pass/fail check>
@@ -35,8 +35,12 @@ Status follows **Get them accepted** in the [`design-principles`](../design-prin
 
 If the agent instruction file doesn't point at the goals file, add one line that does and says only accepted entries bind.
 
+For project setup, link agreed outcomes to checks in [project verification](../project-verification/SKILL.md). Accepting a target leaves its result open until someone verifies it.
+
 ## Measure again
 
 When the file exists, rerun every `Read it`, update `Now`, and compare. Vet a performance number with the **benchmark-checklist** skill. Report a reading that no longer works as broken, not as unchanged. Never move a target to fit the number.
+
+When a reading or target changes, flag affected proof for review. If the project has a [progress page](../project-progress/SKILL.md), include the new reading, its date, and any limits on the sample.
 
 **Reply:** each goal with its number now, its target, and which way it moved, then what is not measured and what would fix that, then the entries that wait for a yes.
